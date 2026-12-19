@@ -204,7 +204,10 @@ test('preferences persist, sync across tabs, handle storage failure, and validat
 
   assert.equal(store.set('skin', 'sticker-whale'), true)
   assert.equal(store.set('zone', 'dock'), true)
-  assert.equal(store.set('maxVisible', 6), true)
+  assert.equal(store.set('maxVisible', 8), true)
+  assert.equal(storage.getItem(plugin.PREF_KEYS.maxVisible), '8')
+  assert.equal(store.set('maxVisible', 'unlimited'), true)
+  assert.equal(storage.getItem(plugin.PREF_KEYS.maxVisible), 'unlimited')
   assert.equal(store.set('soundEnabled', false), true)
   assert.equal(storage.getItem(plugin.PREF_KEYS.skin), 'sticker-whale')
 
@@ -294,8 +297,19 @@ test('layout respects pointer guard, inward facing, narrow cap, and resize clamp
   assert.equal(plugin.facingForPosition(WIDE_GEOM.safeRight - 10, WIDE_GEOM), 'left')
   assert.equal(plugin.facingForPosition(WIDE_GEOM.safeLeft + 10, WIDE_GEOM), 'right')
 
-  assert.equal(plugin.effectiveMaxVisible(6, WIDE_GEOM), 6)
-  assert.equal(plugin.effectiveMaxVisible(6, NARROW_GEOM), 2)
+  assert.equal(plugin.effectiveMaxVisible(8, WIDE_GEOM), 8)
+  assert.equal(plugin.effectiveMaxVisible(8, NARROW_GEOM), 2)
+  assert.equal(plugin.effectiveMaxVisible('unlimited', WIDE_GEOM), Infinity)
+  assert.equal(plugin.effectiveMaxVisible('unlimited', NARROW_GEOM), Infinity)
+
+  // Expanding past fixed margin slots uses spaced grid fallback cleanly for 8 / unlimited whales
+  const crowd: { x: number; y: number }[] = []
+  for (let i = 0; i < 12; i++) {
+    const s = plugin.allocateWhaleSlot({ key: `crowd:${i}`, zone: 'margin', geom: WIDE_GEOM, occupied: crowd, pointer: null })
+    assert.ok(s.x >= WIDE_GEOM.safeLeft && s.x <= WIDE_GEOM.safeRight)
+    assert.ok(s.y >= WIDE_GEOM.safeTop && s.y <= WIDE_GEOM.safeBottom)
+    crowd.push({ x: s.x, y: s.y })
+  }
 
   const clamped = plugin.clampWhalePosition({ nx: 1, ny: 1 }, NARROW_GEOM, [{ x: NARROW_GEOM.safeRight, y: NARROW_GEOM.safeBottom }])
   assert.ok(clamped.x >= NARROW_GEOM.safeLeft && clamped.x <= NARROW_GEOM.safeRight)

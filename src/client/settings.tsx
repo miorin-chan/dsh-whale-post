@@ -155,12 +155,18 @@ export function WhaleSettings({ t, bridge, store, sound }: PropsLocale<typeof NS
         wrap="wide"
         feedback={failedKey === 'maxVisible' ? { text: t('saveFailed'), tone: 'alert' } : undefined}
         control={
-          <SegmentedControl<'2' | '4' | '6'>
+          <SegmentedControl<'2' | '4' | '6' | '8' | 'unlimited'>
             id={`${id}-max`}
             label={`${heading} · ${t('maxVisible')}`}
-            value={String(prefs.maxVisible) as '2' | '4' | '6'}
-            onChange={next => save('maxVisible', Number(next) as MaxVisibleCount)}
-            options={[{ value: '2', label: '2' }, { value: '4', label: '4' }, { value: '6', label: '6' }]}
+            value={String(prefs.maxVisible) as '2' | '4' | '6' | '8' | 'unlimited'}
+            onChange={next => save('maxVisible', next === 'unlimited' ? 'unlimited' : Number(next) as MaxVisibleCount)}
+            options={[
+              { value: '2', label: '2' },
+              { value: '4', label: '4' },
+              { value: '6', label: '6' },
+              { value: '8', label: '8' },
+              { value: 'unlimited', label: '∞', title: t('maxUnlimited') },
+            ]}
           />
         }
       />

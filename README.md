@@ -22,8 +22,8 @@ Open the **Whale post** detail page in **Plugins** to customize:
   or **Paper whale**), or switch to **Custom** to import a local PNG, WebP, GIF, or SVG stored solely in your browser.
 - **Water zone**: **Margin** (empty strips beside the conversation, default), **Free** (anywhere safe on screen),
   or **Dock** (bottom-right waterline).
-- **Simultaneous whales**: cap visible whales at `2`, `4` (default), or `6` (`2` max on narrow viewports);
-  extra requests queue in FIFO order behind a bottom-right buoy.
+- **Simultaneous whales**: cap visible whales at `2`, `4` (default), `6`, `8`, or `∞` (unlimited;
+  numeric caps stay at `2` max on narrow viewports); extra requests queue in FIFO order behind a bottom-right buoy.
 - **Waterdrop sound**: synthesized Web Audio cues on breach, tap, dive, and Inbox Zero (on by default,
   with an inline **Test** button).
 - **Other sessions only** and **Keep sidebar quiet**: optionally skip the active conversation

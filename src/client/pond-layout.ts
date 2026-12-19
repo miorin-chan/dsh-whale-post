@@ -1,6 +1,6 @@
 /** Safe water-zone geometry, pointer-guard slot allocation, and resize clamping. */
 
-import type { WaterZone } from './preferences.js'
+import type { MaxVisibleCount, WaterZone } from './preferences.js'
 
 export interface Point { readonly x: number; readonly y: number }
 export interface Box { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number }
@@ -169,7 +169,7 @@ export function clampWhalePosition(anchor: { readonly nx: number; readonly ny: n
 function candidatesFor(zone: WaterZone, g: PondGeometry): Point[] {
   const yAt = (f: number) => Math.round(g.safeTop + clamp(f, 0, 1) * Math.max(40, g.safeBottom - g.safeTop))
   if (zone === 'dock') {
-    return Array.from({ length: 6 }, (_, i) => ({
+    return Array.from({ length: 16 }, (_, i) => ({
       x: clamp(g.safeRight - 8 - Math.floor(i / 2) * 86 - (i % 2) * 18, g.safeLeft, g.safeRight),
       y: clamp(g.safeBottom - (i % 2) * 84 - Math.floor(i / 2) * 10, g.safeTop, g.safeBottom),
     }))
@@ -177,9 +177,9 @@ function candidatesFor(zone: WaterZone, g: PondGeometry): Point[] {
   const hasRight = !g.narrow && (g.safeRight - (g.contentRight + WHALE_HALF_W * 0.5)) >= 32
   const hasLeft = !g.narrow && ((g.contentLeft - WHALE_HALF_W * 0.5) - g.safeLeft) >= 32
   const margin: Point[] = hasRight ? [
-    ...[0.84, 0.56, 0.28].map(f => ({ x: clamp(Math.round((g.contentRight + g.safeRight + WHALE_HALF_W) / 2), g.safeLeft, g.safeRight), y: yAt(f) })),
+    ...[0.84, 0.56, 0.28, 0.08].map(f => ({ x: clamp(Math.round((g.contentRight + g.safeRight + WHALE_HALF_W) / 2), g.safeLeft, g.safeRight), y: yAt(f) })),
     { x: clamp(Math.round((g.contentRight + g.safeRight + WHALE_HALF_W) / 2) - 18, g.safeLeft, g.safeRight), y: yAt(0.96) },
-    ...(hasLeft ? [0.78, 0.44, 0.18].map(f => ({ x: clamp(Math.round((g.safeLeft + g.contentLeft - WHALE_HALF_W) / 2), g.safeLeft, g.safeRight), y: yAt(f) })) : []),
+    ...(hasLeft ? [0.78, 0.44, 0.18, 0.96].map(f => ({ x: clamp(Math.round((g.safeLeft + g.contentLeft - WHALE_HALF_W) / 2), g.safeLeft, g.safeRight), y: yAt(f) })) : []),
     { x: clamp(g.safeRight - 80, g.safeLeft, g.safeRight), y: yAt(0.96) },
     { x: clamp(g.safeLeft + 80, g.safeLeft, g.safeRight), y: yAt(0.96) },
   ] : [
@@ -188,8 +188,16 @@ function candidatesFor(zone: WaterZone, g: PondGeometry): Point[] {
   ]
   if (zone === 'margin') return margin
   const spanX = Math.max(40, g.safeRight - g.safeLeft)
-  const free: [number, number][] = [[0.78, 0.74], [0.24, 0.68], [0.64, 0.88], [0.38, 0.86], [0.72, 0.36], [0.28, 0.3], [0.52, 0.62]]
+  const free: [number, number][] = [[0.78, 0.74], [0.24, 0.68], [0.64, 0.88], [0.38, 0.86], [0.72, 0.36], [0.28, 0.3], [0.52, 0.62], [0.5, 0.18], [0.16, 0.48], [0.84, 0.46]]
   return [...margin, ...free.map(([fx, fy]) => ({ x: Math.round(g.safeLeft + spanX * fx), y: yAt(fy) }))]
+}
+
+function gridFallback(g: PondGeometry): Point[] {
+  const pts: Point[] = []
+  for (let y = g.safeBottom; y >= g.safeTop; y -= MIN_WHALE_SPACING) {
+    for (let x = g.safeRight; x >= g.safeLeft; x -= MIN_WHALE_SPACING) pts.push({ x, y })
+  }
+  return pts
 }
 
 export function allocateWhaleSlot({ key, zone, geom, occupied, pointer }: {
@@ -200,7 +208,8 @@ export function allocateWhaleSlot({ key, zone, geom, occupied, pointer }: {
   readonly pointer: Point | null
 }): WhaleSlot {
   const jitter = zone === 'dock' ? 0 : 10
-  const pts = candidatesFor(zone, geom).map((p, i) => ({
+  const rawPts = candidatesFor(zone, geom)
+  const pts = (occupied.length >= rawPts.length - 1 ? [...rawPts, ...gridFallback(geom)] : rawPts).map((p, i) => ({
     x: clamp(Math.round(p.x + (hashUnit(`${key}:${i}:x`) - 0.5) * 2 * jitter), geom.safeLeft, geom.safeRight),
     y: clamp(Math.round(p.y + (hashUnit(`${key}:${i}:y`) - 0.5) * 2 * jitter), geom.safeTop, geom.safeBottom),
   }))
@@ -227,7 +236,8 @@ export function allocateWhaleSlot({ key, zone, geom, occupied, pointer }: {
   return toSlot(chosen.x, chosen.y, geom)
 }
 
-export const effectiveMaxVisible = (requested: number, g: PondGeometry) => (g.narrow ? Math.min(2, requested) : requested)
+export const effectiveMaxVisible = (requested: MaxVisibleCount, g: PondGeometry): number =>
+  requested === 'unlimited' ? Infinity : (g.narrow ? Math.min(2, requested) : requested)
 export const buoyPosition = (g: PondGeometry): Point => ({
   x: clamp(g.safeRight + 8, 28, g.width - 28),
   y: clamp(g.safeBottom + 16, g.safeTop, g.height - 28),

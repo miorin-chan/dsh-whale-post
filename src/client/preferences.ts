@@ -2,7 +2,7 @@
 
 export type WhaleSkin = 'sticker-whale' | 'whale-girl' | 'custom'
 export type WaterZone = 'margin' | 'free' | 'dock'
-export type MaxVisibleCount = 2 | 4 | 6
+export type MaxVisibleCount = 2 | 4 | 6 | 8 | 'unlimited'
 export interface CustomImageAsset { readonly dataUrl: string; readonly name: string }
 
 export interface WhalePreferences {
@@ -147,7 +147,7 @@ function readAll(storage: Storage | null): WhalePreferences {
     skin: skin === 'sticker-whale' || skin === 'whale-girl' || skin === 'custom' ? skin : DEFAULT_PREFERENCES.skin,
     customImage,
     zone: zone === 'margin' || zone === 'free' || zone === 'dock' ? zone : DEFAULT_PREFERENCES.zone,
-    maxVisible: maxRaw === '2' ? 2 : maxRaw === '6' ? 6 : 4,
+    maxVisible: maxRaw === '2' ? 2 : maxRaw === '6' ? 6 : maxRaw === '8' ? 8 : maxRaw === 'unlimited' ? 'unlimited' : 4,
     soundEnabled: bool(PREF_KEYS.soundEnabled, DEFAULT_PREFERENCES.soundEnabled),
     onlyOtherSessions: bool(PREF_KEYS.onlyOtherSessions, DEFAULT_PREFERENCES.onlyOtherSessions),
     suppressAutoExpand: bool(PREF_KEYS.suppressAutoExpand, DEFAULT_PREFERENCES.suppressAutoExpand),
