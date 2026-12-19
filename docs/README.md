@@ -1,0 +1,45 @@
+# 项目文档
+
+- [产品设计](../DESIGN.md)：目标体验、职责边界与可观察验收标准。
+- [开发约定](../AGENTS.local.md)：本仓库开发、测试与发版规则。
+- [中文说明](../README.zh.md) · [English README](../README.md)
+- [版本记录](../CHANGELOG.md)
+
+## 实现与宿主接口
+
+浮鲸传信为纯 Client 侧插件（`src/host/index.ts` 为空壳），
+注册 `shell.overlay`（`order: 95`）与 `plugins.bundle.config` 两个插槽，
+并通过运行时 `ctx.inject(['sidebarActivityHub'], ...)` 弱连接中控台，
+不在 `package.json` 的 `dsh.client.inject` 中硬依赖 `@miorin/dsh-activity-hub`。
+
+- **中控台契约**：通过 `isCompatibleHub` 特征检测 `version === 1`、`surface`、`feed` 与 `activate`。
+  满足条件后订阅 `feed`，
+  仅将 `urgency === 'attention' && interactive === true && !receipt && !navigation` 的条目映射到水面；
+  点击通过 `hub.activate(..., { surface: 'overlay', focusFallback })` 转发，
+  复用原采集源的 `renderOverlay` 与 `keepMounted`。
+- **会话与面板感知**：利用 `shell.overlay` 标准 `usePanelInfo` 在非会话面板自动隐藏，
+  利用 `useSessions` 识别当前主视图会话（`(retainedBy.mainView ?? 0) > 0`）以支撑「仅提醒后台会话」开关。
+  当条目未提供 `sessionId` 时默认放行，确保第三方或旧版采集源不会漏报。
+- **偏好与自定义形象存储**：使用浏览器 `localStorage` 键
+  `dsh.whale-post.{skin,custom-image,zone,max-visible,sound-enabled,only-other-sessions,suppress-auto-expand}.v1`，
+  跨标签监听 `storage` 事件。
+  导入本机图片时校验白名单 MIME、文件大小与 SVG 安全规则（拒绝脚本与事件属性），保留动图 GIF 原帧，
+  按需缩放静态大图，不上传网络。
+- **水滴音效**：基于标准 Web Audio API 实时合成 5 种轻音色，首次用户手势时懒解锁，标签不可见或音频受限时静默跳过，
+  停用时关闭 `AudioContext`。
+
+## 验证命令
+
+```sh
+pnpm install --frozen-lockfile
+npm test
+npm run check
+npm pack --dry-run --json
+```
+
+在工作区根目录执行骨架与注入校验：
+
+```sh
+node tools/new-dsh-plugin/cli.mts --check plugins/dsh-whale-post
+node tools/dsh-plugin-ts/check-inject.mts plugins/dsh-whale-post
+```

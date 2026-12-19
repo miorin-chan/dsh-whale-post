@@ -1,0 +1,40 @@
+# Whale post (`@miorin/dsh-whale-post`)
+
+[中文说明](README.zh.md) · [产品设计](DESIGN.md) · [实现与协议](docs/README.md) · [Changelog](CHANGELOG.md)
+
+Whale post is an optional companion overlay for **Activity hub** (`@miorin/dsh-activity-hub`).
+When the workspace is idle, the overlay stays completely invisible; whenever a cross-session approval,
+model question, plan review, service launch proposal, or ACP permission awaits your input,
+a whale breaches out of a calm waterline with subtle ripples and gentle synthesized waterdrop audio.
+Hover to peek, click to open the exact native Activity hub panel in place, and watch it dive away once handled.
+
+## Requirements
+
+- DeepSeek Harness `0.3.0-rc.4` or newer (`<0.3.1-0`).
+- **Activity hub** (`@miorin/dsh-activity-hub`) enabled with v1 overlay feed support.
+  Without Activity hub, Whale post stays quiet and shows a setup hint on its plugin detail page.
+
+## Usage & settings
+
+Open the **Whale post** detail page in **Plugins** to customize:
+
+- **Character**: switch between two built-in original 3× transparent sprites (**Orca sticker** by default,
+  or **Whale girl**), or switch to **Custom** to import a local PNG, WebP, GIF, or SVG stored solely in your browser.
+- **Water zone**: **Margin** (empty strips beside the conversation, default), **Free** (anywhere safe on screen),
+  or **Dock** (bottom-right waterline).
+- **Simultaneous whales**: cap visible whales at `2`, `4` (default), or `6` (`2` max on narrow viewports);
+  extra requests queue in FIFO order behind a bottom-right buoy.
+- **Waterdrop sound**: synthesized Web Audio cues on breach, tap, dive, and Inbox Zero (on by default,
+  with an inline **Test** button).
+- **Other sessions only** and **Keep sidebar quiet**: optionally skip the active conversation
+  and suppress auto-expanding a collapsed Activity hub sidebar while Whale post is active.
+
+Drag any whale (> 6 px) to nudge it across the surface.
+Right-click or click its hover close dot to let it dive for now without rejecting
+or cancelling the underlying request—it remains waiting in Activity hub and can be recalled from the buoy.
+
+## Limits
+
+- Pure client-side presentation layer; never modifies DSH core or collector state directly.
+- Auto-hides while viewing Settings or Plugins pages and respects `prefers-reduced-motion`.
+- Preferences and custom imported images are stored per-browser in `localStorage`.

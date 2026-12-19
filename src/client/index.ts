@@ -1,0 +1,46 @@
+import { createElement } from 'react'
+import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-client-locale/client'
+import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
+import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
+import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
+import type {} from '@deepseek-ai/dsh-client-ui-session/client'
+import { ACTIVITY_HUB_SERVICE, createHubBridge } from './hub-client.js'
+import { LABELS, NS } from './locale.js'
+import { createPreferencesStore } from './preferences.js'
+import { registerSettings } from './settings.js'
+import { createSoundEngine } from './sound.js'
+import { PondOverlay } from './view.js'
+
+export const inject = ['locale', 'slots', 'layout']
+
+const OVERLAY_SLOT = 'shell.overlay'
+
+export function apply(ctx: Context): void {
+  ctx.effect(() => ctx.locale.register(NS, LABELS), `${NS}: locale`)
+
+  const prefs = createPreferencesStore()
+  const sound = createSoundEngine()
+  const bridge = createHubBridge()
+  ctx.effect(() => () => { bridge.dispose(); sound.dispose(); prefs.dispose() }, `${NS}: resources`)
+
+  registerSettings(ctx, bridge, prefs, sound)
+
+  ctx.effect(() => ctx.slots.inject(OVERLAY_SLOT, () => ctx.slots.register({
+    name: OVERLAY_SLOT, id: NS, order: 95, locale: NS,
+  }, ({ t, usePanelInfo, useSessions }) => createElement(PondOverlay, {
+    ctx, bridge, prefsStore: prefs, sound, t, usePanelInfo, useSessions,
+  }))), `${NS}: overlay`)
+
+  ctx.inject([ACTIVITY_HUB_SERVICE] as never, (scope: Context) => {
+    const candidate: unknown = scope.get(ACTIVITY_HUB_SERVICE as never)
+    scope.effect(() => bridge.attach(candidate), `${NS}: hub bridge`)
+  })
+}
+
+export * from './hub-client.js'
+export { LABELS, NS } from './locale.js'
+export * from './pond-layout.js'
+export * from './preferences.js'
+export * from './sound.js'
+export * from './whale-lifecycle.js'
