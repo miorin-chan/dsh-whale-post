@@ -37,4 +37,4 @@
 ## 实拍截图
 
 <picture> <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/main-dark.png"> <img
-width="198" alt="大肥鱼破水探头，悬停气泡显示待处理请求摘要" src="docs/assets/screenshots/main-light.png"> </picture>
+width="250" alt="大肥鱼破水探头，悬停气泡显示待处理请求摘要" src="docs/assets/screenshots/main-light.png"> </picture>
