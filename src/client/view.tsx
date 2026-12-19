@@ -198,7 +198,24 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, t, onActivate, registerBut
         }}
       >
         <span className="dwp-active-halo" aria-hidden="true" />
-        <span className="dwp-waterline" aria-hidden="true" />
+        <svg className="dwp-water-back" viewBox="0 0 104 48" fill="none" aria-hidden="true">
+          <ellipse className="dwp-breathe-ring" cx="52" cy="21" rx="45" ry="14" stroke="var(--dwp-outer-ring)" strokeWidth="1" strokeDasharray="20 8 11 7 28 9" />
+          <ellipse cx="52" cy="21" rx="33" ry="12" fill="url(#dwp-well-grad)" />
+          <path d="M24 18.5Q52 11.5 80 18.5" stroke="var(--dwp-back-lip)" strokeWidth="1.1" strokeLinecap="round" />
+        </svg>
+        <div className="dwp-submerged" aria-hidden="true">
+          <div className="dwp-sub-refract">
+            <div className="dwp-body">
+              <div className="dwp-tap-layer" data-tapping={tapping || undefined}>
+                <div className="dwp-flip">
+                  <img className="dwp-sub-body" src={sprite.src} alt="" draggable={false} />
+                  <img className="dwp-sub-refl" src={sprite.src} alt="" draggable={false} />
+                </div>
+              </div>
+            </div>
+          </div>
+          <div className="dwp-sub-tint" />
+        </div>
         <div className="dwp-clip">
           <div className="dwp-body">
             <div className="dwp-tap-layer" data-tapping={tapping || undefined}>
@@ -209,6 +226,15 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, t, onActivate, registerBut
             </div>
           </div>
         </div>
+        <svg className="dwp-water-front" viewBox="0 0 104 48" fill="none" aria-hidden="true">
+          <path d="M21 18.5Q52 27.5 83 18.5 52 33.5 21 18.5Z" fill="var(--dwp-front-water)" />
+          <path d="M24 19.2C33 23.6 42 25.2 52 25.2 62 25.2 71 23.5 80 19.2" stroke="var(--dwp-foam-main)" strokeWidth="1.8" strokeLinecap="round" />
+          <path d="M31 23.2C40 26 48 26.8 58 26.2" stroke="var(--dwp-foam-soft)" strokeWidth="1.15" strokeLinecap="round" />
+          <circle cx="26.5" cy="21.4" r="1.35" fill="var(--dwp-foam-main)" />
+          <circle cx="76.5" cy="21.5" r="1.2" fill="var(--dwp-foam-main)" />
+          <path d="M36 30.2Q52 33 68 30.2" stroke="var(--dwp-shimmer)" strokeWidth="1.05" strokeLinecap="round" />
+          <path d="M44 34Q52 35.4 60 34" stroke="var(--dwp-shimmer)" strokeWidth=".9" strokeLinecap="round" opacity=".6" />
+        </svg>
       </button>
 
       <button
@@ -316,6 +342,20 @@ export function PondOverlay({ ctx, bridge, prefsStore, sound, t, usePanelInfo, u
   return (
     <div className="dwp-layer" data-dsh-whale-post="">
       <style>{OVERLAY_STYLES}</style>
+      <svg width="0" height="0" style={{ position: 'absolute' }} aria-hidden="true">
+        <defs>
+          <filter id="dwp-refract" x="-10%" y="-10%" width="120%" height="120%">
+            <feTurbulence type="fractalNoise" baseFrequency="0.06 0.22" numOctaves="1" seed="3" result="n" />
+            <feDisplacementMap in="SourceGraphic" in2="n" scale="3.2" xChannelSelector="R" yChannelSelector="G" />
+          </filter>
+          <radialGradient id="dwp-well-grad" cx="50%" cy="46%" r="50%">
+            <stop offset="0%" stopColor="var(--dwp-well-core)" />
+            <stop offset="52%" stopColor="var(--dwp-well-mid)" />
+            <stop offset="84%" stopColor="var(--dwp-well-edge)" />
+            <stop offset="100%" stopColor="transparent" />
+          </radialGradient>
+        </defs>
+      </svg>
       <WaterRippleLayer ripples={pond.ripples} />
       {pond.whales.map(whale => (
         <WhaleAvatar key={whale.key} whale={whale} prefs={prefs} geom={geom} lifecycle={lifecycle} t={t} onActivate={handleActivate} registerButton={registerButton} />

@@ -11,6 +11,32 @@ export const OVERLAY_STYLES = `
   --dwp-text: var(--dsw-alias-label-primary, #111827);
   --dwp-sub: var(--dsw-alias-label-tertiary, #64748b);
   --dwp-shadow: 0 10px 26px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.08);
+  --dwp-well-core: rgba(37, 99, 235, 0.24);
+  --dwp-well-mid: rgba(56, 189, 248, 0.14);
+  --dwp-well-edge: rgba(125, 211, 252, 0.05);
+  --dwp-outer-ring: rgba(59, 130, 246, 0.22);
+  --dwp-back-lip: rgba(59, 130, 246, 0.26);
+  --dwp-front-water: rgba(147, 197, 253, 0.36);
+  --dwp-foam-main: rgba(255, 255, 255, 0.94);
+  --dwp-foam-soft: rgba(219, 234, 254, 0.88);
+  --dwp-shimmer: rgba(59, 130, 246, 0.34);
+  --dwp-sub-tint: rgba(37, 120, 245, 0.30);
+  --dwp-sub-op: 0.60;
+  --dwp-refl-op: 0.32;
+}
+body[data-ds-dark-theme] .dwp-layer {
+  --dwp-well-core: rgba(56, 189, 248, 0.26);
+  --dwp-well-mid: rgba(59, 130, 246, 0.14);
+  --dwp-well-edge: rgba(56, 189, 248, 0.04);
+  --dwp-outer-ring: rgba(125, 211, 252, 0.20);
+  --dwp-back-lip: rgba(125, 211, 252, 0.26);
+  --dwp-front-water: rgba(23, 56, 108, 0.48);
+  --dwp-foam-main: rgba(196, 232, 255, 0.72);
+  --dwp-foam-soft: rgba(125, 211, 252, 0.50);
+  --dwp-shimmer: rgba(125, 211, 252, 0.34);
+  --dwp-sub-tint: rgba(14, 116, 214, 0.36);
+  --dwp-sub-op: 0.54;
+  --dwp-refl-op: 0.30;
 }
 
 .dwp-ripple-anchor { position: fixed; width: 0; height: 0; pointer-events: none; }
@@ -53,15 +79,39 @@ export const OVERLAY_STYLES = `
 }
 .dwp-btn:focus-visible { outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dwp-brand)); outline-offset: 4px; border-radius: 18px; }
 
-.dwp-waterline {
-  position: absolute; left: 50%; top: 57px; width: 68px; height: 18px; margin-left: -34px; border-radius: 50%;
-  background: radial-gradient(ellipse at center, color-mix(in srgb, var(--dwp-brand) 22%, transparent) 0%, transparent 72%);
-  pointer-events: none; transition: opacity 200ms ease, transform 220ms ease;
+.dwp-water-back, .dwp-water-front {
+  position: absolute; left: -13px; top: 38px; width: 104px; height: 48px; pointer-events: none; overflow: visible;
+  transform-origin: 52px 21px; transition: opacity 220ms ease, transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
 }
-.dwp-whale[data-phase="diving"] .dwp-waterline { opacity: 0; transform: scale(0.7); }
+.dwp-water-back { z-index: 1; }
+.dwp-water-front { z-index: 4; }
+.dwp-whale[data-phase="emerging"] .dwp-water-back,
+.dwp-whale[data-phase="emerging"] .dwp-water-front { animation: dwp-portal-open 340ms cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+.dwp-whale[data-phase="diving"] .dwp-water-back,
+.dwp-whale[data-phase="diving"] .dwp-water-front { animation: dwp-portal-close 540ms ease-in forwards; }
+.dwp-breathe-ring { transform-origin: 52px 21px; }
+.dwp-whale[data-phase="floating"] .dwp-breathe-ring { animation: dwp-breathe-ring 3.2s ease-in-out infinite; }
+
+/* Submerged refracted lower body + water-surface reflection strictly below the meniscus */
+.dwp-submerged {
+  position: absolute; left: 0; top: 0; width: 78px; height: 84px; z-index: 2; pointer-events: none;
+  clip-path: path("M 8 56 Q 39 65 70 56 C 75 68, 62 79, 39 79 C 16 79, 3 68, 8 56 Z");
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, transparent 64%, rgba(0, 0, 0, 0.92) 70%, rgba(0, 0, 0, 0.44) 82%, transparent 95%);
+  mask-image: linear-gradient(to bottom, transparent 0%, transparent 64%, rgba(0, 0, 0, 0.92) 70%, rgba(0, 0, 0, 0.44) 82%, transparent 95%);
+}
+.dwp-sub-refract { position: absolute; inset: 0; filter: url(#dwp-refract) blur(0.65px) saturate(1.18); }
+.dwp-sub-body {
+  position: absolute; left: 2px; top: 2px; width: 74px; height: 74px; object-fit: contain;
+  transform-origin: 37px 56px; transform: translateY(3px) scaleY(0.84); opacity: var(--dwp-sub-op); pointer-events: none;
+}
+.dwp-sub-refl {
+  position: absolute; left: 2px; top: 2px; width: 74px; height: 74px; object-fit: contain;
+  transform-origin: 37px 58px; transform: scaleY(-0.30) translateY(8px); opacity: var(--dwp-refl-op); pointer-events: none;
+}
+.dwp-sub-tint { position: absolute; inset: 0; background: radial-gradient(ellipse 34px 13px at 39px 62px, var(--dwp-sub-tint) 0%, transparent 100%); }
 
 .dwp-active-halo {
-  position: absolute; left: 50%; top: 54px; width: 82px; height: 24px; margin-left: -41px; border-radius: 50%;
+  position: absolute; left: 50%; top: 47px; width: 88px; height: 28px; margin-left: -44px; border-radius: 50%; z-index: 5;
   border: 1.8px solid var(--dwp-brand); box-shadow: 0 0 0 3px color-mix(in srgb, var(--dwp-brand) 16%, transparent);
   pointer-events: none; opacity: 0; transform: scale(0.84);
   transition: opacity 200ms ease, transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
@@ -69,7 +119,7 @@ export const OVERLAY_STYLES = `
 .dwp-whale[data-phase="active"] .dwp-active-halo { opacity: 1; transform: scale(1); }
 
 /* Curved waterline clip open on top & sides so sticker border and badges never clip */
-.dwp-clip { position: relative; width: 78px; height: 74px; overflow: visible; clip-path: path("M -28 -28 H 106 V 59 Q 39 67 -28 59 Z"); }
+.dwp-clip { position: relative; z-index: 3; width: 78px; height: 74px; overflow: visible; clip-path: path("M -28 -28 H 106 V 56 Q 39 65 -28 56 Z"); }
 .dwp-body { position: relative; width: 78px; height: 74px; transform-origin: 39px 60px; will-change: transform, opacity; }
 .dwp-whale[data-phase="emerging"] .dwp-body { animation: dwp-emerge 360ms cubic-bezier(0.22, 1, 0.36, 1) forwards; }
 .dwp-whale[data-phase="floating"] .dwp-body { animation: dwp-float 3.2s ease-in-out infinite; }
@@ -88,7 +138,7 @@ export const OVERLAY_STYLES = `
 }
 .dwp-whale[data-phase="floating"] .dwp-btn:focus-visible .dwp-body { animation: none; transform: translateY(-4px) scale(1.045, 0.975); }
 
-.dwp-flip { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; }
+.dwp-flip { position: relative; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; }
 .dwp-whale[data-facing="right"] .dwp-flip { transform: scaleX(-1); }
 .dwp-sprite { width: 74px; height: 74px; object-fit: contain; pointer-events: none; -webkit-user-drag: none; filter: drop-shadow(0 3px 6px rgba(15, 23, 42, 0.18)); transform: translateY(3px); }
 .dwp-sprite-custom { width: 68px; height: 68px; border-radius: 14px; filter: drop-shadow(0 0 2px rgba(255, 255, 255, 0.95)) drop-shadow(0 3px 7px rgba(15, 23, 42, 0.22)); }
@@ -171,9 +221,14 @@ export const OVERLAY_STYLES = `
 @keyframes dwp-spark-pop { 0% { transform: scale(0.5); opacity: 0; } 55% { transform: scale(1.12); opacity: 1; } 100% { transform: scale(1); opacity: 0.95; } }
 @keyframes dwp-bubble-rise { 0% { transform: translateY(4px) scale(0.6); opacity: 0; } 60% { transform: translateY(-3px) scale(1); opacity: 0.95; } 100% { transform: translateY(-9px) scale(1.06); opacity: 0; } }
 
+@keyframes dwp-portal-open { 0% { transform: scale(0.25); opacity: 0; } 55% { transform: scale(1.06); opacity: 1; } 100% { transform: scale(1); opacity: 1; } }
+@keyframes dwp-portal-close { 0% { transform: scale(1); opacity: 1; } 60% { transform: scale(0.88); opacity: 0.72; } 100% { transform: scale(0.28); opacity: 0; } }
+@keyframes dwp-breathe-ring { 0%, 100% { transform: scale(0.96); opacity: 0.52; } 50% { transform: scale(1.06); opacity: 0.92; } }
+
 @media (prefers-reduced-motion: reduce) {
-  .dwp-whale, .dwp-peek, .dwp-buoy, .dwp-active-halo, .dwp-waterline { transition-duration: 140ms !important; }
-  .dwp-whale[data-phase="floating"] .dwp-body, .dwp-badge-bob, .dwp-drop { animation: none !important; }
+  .dwp-whale, .dwp-peek, .dwp-buoy, .dwp-active-halo, .dwp-water-back, .dwp-water-front { transition-duration: 140ms !important; }
+  .dwp-whale[data-phase="floating"] .dwp-body, .dwp-whale[data-phase="floating"] .dwp-breathe-ring, .dwp-badge-bob, .dwp-drop { animation: none !important; }
+  .dwp-sub-refract { filter: blur(0.65px) saturate(1.12); }
   .dwp-whale[data-phase="emerging"] .dwp-body { animation: dwp-reduced-in 140ms ease-out forwards !important; }
   .dwp-whale[data-phase="diving"] .dwp-body { animation: dwp-reduced-out 140ms ease-out forwards !important; }
   .dwp-ring { animation-duration: 240ms !important; }

@@ -145,6 +145,11 @@ export function toSlot(x: number, y: number, g: PondGeometry): WhaleSlot {
 export function clampWhalePosition(anchor: { readonly nx: number; readonly ny: number }, g: PondGeometry, occupied: readonly Point[] = []): WhaleSlot {
   let x = clamp(Math.round(g.safeLeft + anchor.nx * (g.safeRight - g.safeLeft)), g.safeLeft, g.safeRight)
   let y = clamp(Math.round(g.safeTop + anchor.ny * (g.safeBottom - g.safeTop)), g.safeTop, g.safeBottom)
+  if (insideObstacle({ x, y }, g.obstacle) && g.obstacle) {
+    const below = g.obstacle.bottom + WHALE_HALF_H + 4
+    const above = g.obstacle.top - WHALE_HALF_H - 4
+    y = below <= g.safeBottom ? below : above >= g.safeTop ? above : g.safeBottom
+  }
   for (let pass = 0; pass < 4; pass++) {
     let pushed = false
     for (const o of occupied) {
