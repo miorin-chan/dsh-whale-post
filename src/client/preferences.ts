@@ -30,7 +30,7 @@ export const PREF_KEYS: Record<PreferenceKey, string> = {
 }
 
 export const DEFAULT_PREFERENCES: WhalePreferences = {
-  skin: 'sticker-whale',
+  skin: 'whale-girl',
   customImage: null,
   zone: 'margin',
   maxVisible: 4,

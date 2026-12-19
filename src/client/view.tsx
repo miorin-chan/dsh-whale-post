@@ -28,9 +28,9 @@ const selectMainSessionId = (state: SessionListState): string | undefined =>
   Object.values(state.byId).find(s => (s.retainedBy.mainView ?? 0) > 0)?.id
 
 function resolveSprite(prefs: WhalePreferences): { src: string; custom: boolean } {
-  if (prefs.skin === 'whale-girl') return { src: WHALE_GIRL_SPRITE, custom: false }
+  if (prefs.skin === 'sticker-whale') return { src: STICKER_WHALE_SPRITE, custom: false }
   if (prefs.skin === 'custom' && prefs.customImage) return { src: prefs.customImage.dataUrl, custom: true }
-  return { src: STICKER_WHALE_SPRITE, custom: false }
+  return { src: WHALE_GIRL_SPRITE, custom: false }
 }
 
 function StarSparkle({ className }: { className: string }) {
@@ -113,10 +113,93 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, t, onActivate, registerBut
   const [hovered, setHovered] = useState(false)
   const [focused, setFocused] = useState(false)
   const [dragging, setDragging] = useState(false)
+  const [coasting, setCoasting] = useState(false)
   const [tapping, setTapping] = useState(false)
-  const dragRef = useRef<{ id: number; sx: number; sy: number; ox: number; oy: number; moved: boolean; wakeAt: number } | null>(null)
+  const wrapRef = useRef<HTMLDivElement | null>(null)
+  const geomRef = useRef(geom)
+  geomRef.current = geom
+  const dragRef = useRef<{ id: number; sx: number; sy: number; ox: number; oy: number; moved: boolean } | null>(null)
+  const physRef = useRef<{
+    raf: number; dragging: boolean; x: number; y: number; tx: number; ty: number
+    vx: number; vy: number; rot: number; vrot: number; lastTs: number; wakeAt: number
+  } | null>(null)
   const skipClick = useRef(false)
   const keyboard = useRef(false)
+
+  const stopPhysics = () => {
+    const p = physRef.current
+    if (p) { cancelAnimationFrame(p.raf); physRef.current = null }
+    const el = wrapRef.current
+    if (el) {
+      el.style.removeProperty('--dwp-drag-rot')
+      el.style.removeProperty('--dwp-drag-sx')
+      el.style.removeProperty('--dwp-drag-sy')
+    }
+  }
+  useEffect(() => stopPhysics, [])
+  useEffect(() => {
+    if (whale.phase === 'diving' || whale.phase.startsWith('feedback-')) {
+      stopPhysics()
+      dragRef.current = null
+      setDragging(false)
+      setCoasting(false)
+    }
+  }, [whale.phase])
+
+  const startPhysics = (x: number, y: number, tx: number, ty: number) => {
+    stopPhysics()
+    const state = { raf: 0, dragging: true, x, y, tx, ty, vx: 0, vy: 0, rot: 0, vrot: 0, lastTs: performance.now(), wakeAt: 0 }
+    physRef.current = state
+    const step = (ts: number) => {
+      const p = physRef.current
+      if (!p) return
+      const dt = Math.min(2, Math.max(0.4, (ts - p.lastTs) / 16.67))
+      p.lastTs = ts
+      const g = geomRef.current
+      if (p.dragging) {
+        p.vx = (p.vx + (p.tx - p.x) * 0.24 * dt) * Math.pow(0.7, dt)
+        p.vy = (p.vy + (p.ty - p.y) * 0.24 * dt) * Math.pow(0.7, dt)
+      } else {
+        p.vx *= Math.pow(0.86, dt)
+        p.vy *= Math.pow(0.86, dt)
+      }
+      p.x += p.vx * dt
+      p.y += p.vy * dt
+      if (p.x < g.safeLeft) { p.x = g.safeLeft; p.vx *= -0.35 }
+      else if (p.x > g.safeRight) { p.x = g.safeRight; p.vx *= -0.35 }
+      if (p.y < g.safeTop) { p.y = g.safeTop; p.vy *= -0.35 }
+      else if (p.y > g.safeBottom) { p.y = g.safeBottom; p.vy *= -0.35 }
+
+      const speed = Math.hypot(p.vx, p.vy)
+      const targetRot = Math.max(-20, Math.min(20, p.vx * (p.dragging ? 1.15 : 0.85)))
+      p.vrot = (p.vrot + (targetRot - p.rot) * 0.22 * dt) * Math.pow(0.74, dt)
+      p.rot += p.vrot * dt
+      const sx = p.dragging ? 1.03 + Math.min(speed * 0.0045, 0.08) : 1 + Math.min(speed * 0.003, 0.05)
+      const sy = (p.dragging ? 1.02 : 1) / Math.sqrt(sx)
+
+      const el = wrapRef.current
+      if (el) {
+        el.style.left = `${Math.round(p.x)}px`
+        el.style.top = `${Math.round(p.y)}px`
+        el.style.setProperty('--dwp-drag-rot', `${p.rot.toFixed(2)}deg`)
+        el.style.setProperty('--dwp-drag-sx', sx.toFixed(3))
+        el.style.setProperty('--dwp-drag-sy', sy.toFixed(3))
+      }
+      if (speed > 1.8 && ts - p.wakeAt >= 90) {
+        p.wakeAt = ts
+        lifecycle.moveWhale(whale.key, { x: p.x, y: p.y }, g, true)
+      }
+      if (!p.dragging && speed < 0.22 && Math.abs(p.rot) < 0.25 && Math.abs(p.vrot) < 0.25) {
+        const fx = p.x, fy = p.y
+        stopPhysics()
+        setCoasting(false)
+        lifecycle.moveWhale(whale.key, { x: fx, y: fy }, g, false)
+        return
+      }
+      p.raf = requestAnimationFrame(step)
+    }
+    state.raf = requestAnimationFrame(step)
+  }
 
   useEffect(() => {
     if (whale.tapTick === 0) return
@@ -133,6 +216,7 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, t, onActivate, registerBut
 
   return (
     <div
+      ref={wrapRef}
       className="dwp-whale"
       data-whale-key={whale.key}
       data-phase={whale.phase}
@@ -140,7 +224,8 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, t, onActivate, registerBut
       data-hovered={hovered || undefined}
       data-focused={focused || undefined}
       data-dragging={dragging || undefined}
-      style={{ left: `${whale.slot.x}px`, top: `${whale.slot.y}px` }}
+      data-coasting={coasting || undefined}
+      style={{ left: `${physRef.current ? Math.round(physRef.current.x) : whale.slot.x}px`, top: `${physRef.current ? Math.round(physRef.current.y) : whale.slot.y}px` }}
       onPointerEnter={() => { setHovered(true); lifecycle.hoverWhale(whale.key) }}
       onPointerLeave={() => setHovered(false)}
       onContextMenu={(e) => { e.preventDefault(); lifecycle.dismissWhale(whale.key) }}
@@ -167,7 +252,11 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, t, onActivate, registerBut
         onPointerDown={(e) => {
           keyboard.current = false
           if (e.button !== 0 || whale.phase === 'active') return
-          dragRef.current = { id: e.pointerId, sx: e.clientX, sy: e.clientY, ox: whale.slot.x, oy: whale.slot.y, moved: false, wakeAt: 0 }
+          const cur = physRef.current
+          const ox = cur ? cur.x : whale.slot.x
+          const oy = cur ? cur.y : whale.slot.y
+          if (cur) { stopPhysics(); setCoasting(false) }
+          dragRef.current = { id: e.pointerId, sx: e.clientX, sy: e.clientY, ox, oy, moved: false }
           e.currentTarget.setPointerCapture?.(e.pointerId)
         }}
         onPointerMove={(e) => {
@@ -176,19 +265,44 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, t, onActivate, registerBut
           const dx = e.clientX - d.sx
           const dy = e.clientY - d.sy
           if (!d.moved && Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) return
-          if (!d.moved) { d.moved = true; setDragging(true) }
-          const ts = Date.now()
-          const wake = ts - d.wakeAt >= 95
-          if (wake) d.wakeAt = ts
-          lifecycle.moveWhale(whale.key, { x: d.ox + dx, y: d.oy + dy }, geom, wake)
+          const tx = Math.max(geom.safeLeft, Math.min(geom.safeRight, d.ox + dx))
+          const ty = Math.max(geom.safeTop, Math.min(geom.safeBottom, d.oy + dy))
+          const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+          if (!d.moved) {
+            d.moved = true
+            setDragging(true)
+            if (!reduced) startPhysics(d.ox, d.oy, tx, ty)
+          }
+          if (reduced) {
+            lifecycle.moveWhale(whale.key, { x: tx, y: ty }, geom, false)
+          } else if (physRef.current) {
+            physRef.current.tx = tx
+            physRef.current.ty = ty
+          }
         }}
         onPointerUp={(e) => {
           const d = dragRef.current
           if (!d || d.id !== e.pointerId) return
           dragRef.current = null
-          if (d.moved) { skipClick.current = true; setDragging(false) }
+          if (d.moved) {
+            skipClick.current = true
+            setDragging(false)
+            if (physRef.current) {
+              physRef.current.dragging = false
+              setCoasting(true)
+            }
+          }
         }}
-        onPointerCancel={() => { dragRef.current = null; setDragging(false) }}
+        onPointerCancel={() => {
+          dragRef.current = null
+          setDragging(false)
+          if (physRef.current) {
+            const { x, y } = physRef.current
+            stopPhysics()
+            setCoasting(false)
+            lifecycle.moveWhale(whale.key, { x, y }, geom, false)
+          }
+        }}
         onClick={(e) => {
           if (skipClick.current) { skipClick.current = false; return }
           if (e.detail > 1) return

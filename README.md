@@ -18,8 +18,8 @@ Hover to peek, click to open the exact native Activity hub panel in place, and w
 
 Open the **Whale post** detail page in **Plugins** to customize:
 
-- **Character**: switch between two built-in original 3× transparent sprites (**Orca sticker** by default,
-  or **Whale girl**), or switch to **Custom** to import a local PNG, WebP, GIF, or SVG stored solely in your browser.
+- **Character**: switch between two built-in original 3× transparent sprites (**Whale girl** by default,
+  or **Paper whale**), or switch to **Custom** to import a local PNG, WebP, GIF, or SVG stored solely in your browser.
 - **Water zone**: **Margin** (empty strips beside the conversation, default), **Free** (anywhere safe on screen),
   or **Dock** (bottom-right waterline).
 - **Simultaneous whales**: cap visible whales at `2`, `4` (default), or `6` (`2` max on narrow viewports);

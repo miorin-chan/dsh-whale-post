@@ -202,11 +202,11 @@ test('preferences persist, sync across tabs, handle storage failure, and validat
   const store = plugin.createPreferencesStore(storage, win as never)
   assert.deepEqual(store.getSnapshot(), plugin.DEFAULT_PREFERENCES)
 
-  assert.equal(store.set('skin', 'whale-girl'), true)
+  assert.equal(store.set('skin', 'sticker-whale'), true)
   assert.equal(store.set('zone', 'dock'), true)
   assert.equal(store.set('maxVisible', 6), true)
   assert.equal(store.set('soundEnabled', false), true)
-  assert.equal(storage.getItem(plugin.PREF_KEYS.skin), 'whale-girl')
+  assert.equal(storage.getItem(plugin.PREF_KEYS.skin), 'sticker-whale')
 
   // Simulate cross-tab update
   storage.setItem(plugin.PREF_KEYS.zone, 'free')

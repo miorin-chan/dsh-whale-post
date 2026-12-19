@@ -4,5 +4,5 @@ Hover to peek at the request summary, click to open the native Activity hub dial
 or drag and dive it aside without rejecting the request.
 
 Requires **Activity hub** enabled.
-Choose built-in characters (**Orca sticker** / **Whale girl**) or import your own local image, adjust water zones,
+Choose built-in characters (**Whale girl** / **Paper whale**) or import your own local image, adjust water zones,
 concurrency cap, and synthesized waterdrop audio below.

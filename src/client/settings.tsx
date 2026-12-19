@@ -117,8 +117,8 @@ export function WhaleSettings({ t, bridge, store, sound }: PropsLocale<typeof NS
             value={prefs.skin}
             onChange={(next) => { setImageError(null); save('skin', next) }}
             options={[
-              { value: 'sticker-whale', label: t('skinSticker') },
               { value: 'whale-girl', label: t('skinGirl') },
+              { value: 'sticker-whale', label: t('skinSticker') },
               { value: 'custom', label: t('skinCustom') },
             ]}
           />

@@ -68,7 +68,17 @@ body[data-ds-dark-theme] .dwp-layer {
   pointer-events: auto; user-select: none; -webkit-user-select: none; touch-action: none;
   transition: left 220ms cubic-bezier(0.22, 1, 0.36, 1), top 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
-.dwp-whale[data-dragging="true"] { transition: none; cursor: grabbing; }
+.dwp-whale[data-dragging="true"], .dwp-whale[data-coasting="true"] { transition: none; }
+.dwp-whale[data-dragging="true"] { cursor: grabbing; z-index: 3; }
+.dwp-whale[data-dragging="true"] .dwp-body {
+  animation: none !important;
+  transform: translateY(-5px) rotate(var(--dwp-drag-rot, 0deg)) scale(var(--dwp-drag-sx, 1.03), var(--dwp-drag-sy, 0.99));
+}
+.dwp-whale[data-coasting="true"] .dwp-body {
+  animation: none !important;
+  transform: rotate(var(--dwp-drag-rot, 0deg)) scale(var(--dwp-drag-sx, 1), var(--dwp-drag-sy, 1));
+}
+.dwp-whale[data-dragging="true"] .dwp-btn { cursor: grabbing; }
 .dwp-whale[data-phase="active"] { z-index: 2; }
 
 /* Never consume --fade from dsh-interaction-ui so the whale artwork stays unclipped */
@@ -175,7 +185,7 @@ body[data-ds-dark-theme] .dwp-layer {
 }
 .dwp-peek[data-below="true"] { bottom: auto; top: calc(100% + 10px); transform: translateX(calc(-50% + var(--dwp-peek-shift, 0px))) translateY(-4px) scale(0.96); }
 .dwp-whale[data-hovered="true"] .dwp-peek, .dwp-whale[data-focused="true"] .dwp-peek { opacity: 1; transform: translateX(calc(-50% + var(--dwp-peek-shift, 0px))) translateY(0) scale(1); }
-.dwp-whale[data-phase="active"] .dwp-peek, .dwp-whale[data-phase="diving"] .dwp-peek, .dwp-whale[data-phase^="feedback-"] .dwp-peek, .dwp-whale[data-dragging="true"] .dwp-peek { opacity: 0 !important; }
+.dwp-whale[data-phase="active"] .dwp-peek, .dwp-whale[data-phase="diving"] .dwp-peek, .dwp-whale[data-phase^="feedback-"] .dwp-peek, .dwp-whale[data-dragging="true"] .dwp-peek, .dwp-whale[data-coasting="true"] .dwp-peek { opacity: 0 !important; }
 .dwp-peek-dots { position: absolute; left: calc(50% - var(--dwp-peek-shift, 0px)); bottom: -11px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 2.5px; pointer-events: none; }
 .dwp-peek[data-below="true"] .dwp-peek-dots { bottom: auto; top: -11px; flex-direction: column-reverse; }
 .dwp-peek-dot-lg, .dwp-peek-dot-sm { border-radius: 50%; background: var(--dwp-bg); border: 1px solid var(--dwp-border); box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08); }
