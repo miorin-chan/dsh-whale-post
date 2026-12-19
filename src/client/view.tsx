@@ -278,7 +278,7 @@ export function PondOverlay({ ctx, bridge, prefsStore, sound, t, usePanelInfo, u
       window.removeEventListener('keydown', onGesture)
       ro?.disconnect()
     }
-  }, [lifecycle, prefsStore, sound])
+  }, [lifecycle, prefsStore, sound, inConversation])
 
   useEffect(() => {
     lifecycle.sync({ feed: connection.hub ? feed : null, prefs, geom, currentSessionId })

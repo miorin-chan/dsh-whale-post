@@ -3,6 +3,7 @@
 import type { WaterZone } from './preferences.js'
 
 export interface Point { readonly x: number; readonly y: number }
+export interface Box { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number }
 
 export interface PondGeometry {
   readonly width: number
@@ -14,6 +15,8 @@ export interface PondGeometry {
   readonly contentLeft: number
   readonly contentRight: number
   readonly narrow: boolean
+  /** Optional 2D obstacle box (e.g. centered composer on a blank session) that slots avoid. */
+  readonly obstacle?: Box
 }
 
 export interface WhaleSlot {
@@ -38,6 +41,36 @@ function hashUnit(input: string): number {
   return (h >>> 0) / 0xffffffff
 }
 
+/** Measure a slot element even when DSH wraps it in `display: contents` (whose own rect is 0x0). */
+function measureSlotBox(doc: Document, selector: string): Box | null {
+  const el = doc.querySelector<HTMLElement>(selector)
+  if (!el) return null
+  const own = el.getBoundingClientRect()
+  if (own.width > 1 && own.height > 1) return { left: own.left, top: own.top, right: own.right, bottom: own.bottom }
+  let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity
+  const walk = (parent: Element, depth: number) => {
+    for (const child of Array.from(parent.children)) {
+      const r = child.getBoundingClientRect()
+      if (r.width > 1 && r.height > 1) {
+        if (r.left < left) left = r.left
+        if (r.top < top) top = r.top
+        if (r.right > right) right = r.right
+        if (r.bottom > bottom) bottom = r.bottom
+      } else if (depth < 3) {
+        walk(child, depth + 1)
+      }
+    }
+  }
+  walk(el, 0)
+  return left < right && top < bottom ? { left, top, right, bottom } : null
+}
+
+function insideObstacle(p: Point, box: Box | undefined): boolean {
+  if (!box) return false
+  return p.x + WHALE_HALF_W > box.left && p.x - WHALE_HALF_W < box.right
+    && p.y + WHALE_HALF_H > box.top && p.y - WHALE_HALF_H < box.bottom
+}
+
 export function measurePondGeometry(doc: Document | null = typeof document === 'undefined' ? null : document): PondGeometry {
   const width = doc?.defaultView?.innerWidth ?? 1280
   const height = doc?.defaultView?.innerHeight ?? 800
@@ -45,19 +78,38 @@ export function measurePondGeometry(doc: Document | null = typeof document === '
   let left = 14
   let right = width - 14
   let bottom = height - 136
+  let obstacle: Box | undefined
 
   if (doc) {
-    const sb = doc.querySelector<HTMLElement>('[data-slot="sidebar"], aside')?.getBoundingClientRect()
-    if (sb && sb.width >= 40 && sb.width < width * 0.55 && sb.left <= 8 && sb.right < width - 180) {
-      left = Math.max(left, Math.round(sb.right) + 14)
+    const main = measureSlotBox(doc, '[data-slot="main"]')
+    if (main && main.right - main.left >= 220) {
+      left = Math.max(left, Math.round(main.left) + 14)
+      right = Math.min(right, Math.round(main.right) - 14)
+    } else {
+      const sb = measureSlotBox(doc, '[data-slot="sidebar"]') ?? measureSlotBox(doc, 'aside')
+      if (sb && sb.right - sb.left >= 40 && sb.right - sb.left < width * 0.55 && sb.left <= 8 && sb.right < width - 180) {
+        left = Math.max(left, Math.round(sb.right) + 14)
+      }
+      const rb = measureSlotBox(doc, '[data-slot="rightbar"]')
+      if (rb && rb.right - rb.left >= 40 && rb.right - rb.left < width * 0.55 && rb.right >= width - 8 && rb.left > left + 180) {
+        right = Math.min(right, Math.round(rb.left) - 14)
+      }
     }
-    const rb = doc.querySelector<HTMLElement>('[data-slot="rightbar"]')?.getBoundingClientRect()
-    if (rb && rb.width >= 40 && rb.width < width * 0.55 && rb.right >= width - 8 && rb.left > left + 180) {
-      right = Math.min(right, Math.round(rb.left) - 14)
-    }
-    const comp = doc.querySelector<HTMLElement>('[data-slot="conversation.composer"]')?.getBoundingClientRect()
-    if (comp && comp.height > 16 && comp.top > 146) {
-      bottom = Math.min(height - 14, Math.round(comp.top) - 20)
+
+    const comp = measureSlotBox(doc, '[data-slot="conversation.composer"]')
+    if (comp && comp.bottom - comp.top > 16) {
+      if (comp.bottom >= height - 120 && comp.top > 146) {
+        bottom = Math.min(height - 14, Math.round(comp.top) - 20)
+      } else {
+        // Blank/welcome session centers the composer vertically; treat it as a 2D obstacle.
+        bottom = height - 24
+        obstacle = {
+          left: Math.round(comp.left) - 20,
+          top: Math.round(comp.top) - 20,
+          right: Math.round(comp.right) + 20,
+          bottom: Math.round(comp.bottom) + 20,
+        }
+      }
     }
   }
 
@@ -71,6 +123,7 @@ export function measurePondGeometry(doc: Document | null = typeof document === '
     safeLeft,
     safeRight: Math.max(safeLeft + 20, right - WHALE_HALF_W),
     safeBottom: Math.max(safeTop + 20, bottom - WHALE_HALF_H),
+    ...(obstacle ? { obstacle } : {}),
   }
 }
 
@@ -149,17 +202,20 @@ export function allocateWhaleSlot({ key, zone, geom, occupied, pointer }: {
 
   const clearOthers = (p: Point, d: number) => occupied.every(o => Math.hypot(p.x - o.x, p.y - o.y) >= d)
   const clearPtr = (p: Point) => !pointer || Math.hypot(p.x - pointer.x, p.y - pointer.y) >= POINTER_GUARD_RADIUS
+  const clearObs = (p: Point) => !insideObstacle(p, geom.obstacle)
 
-  const strict = pts.filter(p => clearOthers(p, MIN_WHALE_SPACING) && clearPtr(p))
+  const strict = pts.filter(p => clearObs(p) && clearOthers(p, MIN_WHALE_SPACING) && clearPtr(p))
   let chosen: Point | undefined
   if (strict.length) {
     const pool = zone === 'dock' ? 1 : zone === 'margin' ? Math.min(strict.length, 4) : strict.length
     chosen = strict[Math.floor(hashUnit(key) * pool) % pool]
   } else {
-    chosen = pts.find(p => clearOthers(p, MIN_WHALE_SPACING * 0.82))
+    chosen = pts.find(p => clearObs(p) && clearOthers(p, MIN_WHALE_SPACING * 0.82))
+      ?? pts.find(p => clearOthers(p, MIN_WHALE_SPACING * 0.82))
       ?? pts.reduce((best, p) => {
         const score = (q: Point) => (occupied.length ? Math.min(...occupied.map(o => Math.hypot(q.x - o.x, q.y - o.y))) : 999)
           + (pointer ? Math.min(Math.hypot(q.x - pointer.x, q.y - pointer.y), POINTER_GUARD_RADIUS) * 0.35 : 0)
+          - (clearObs(q) ? 0 : 200)
         return score(p) > score(best) ? p : best
       }, pts[0] ?? { x: geom.safeRight, y: geom.safeBottom })
   }

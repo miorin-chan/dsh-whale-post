@@ -125,7 +125,7 @@ export const OVERLAY_STYLES = `
 }
 .dwp-peek[data-below="true"] { bottom: auto; top: calc(100% + 10px); transform: translateX(calc(-50% + var(--dwp-peek-shift, 0px))) translateY(-4px) scale(0.96); }
 .dwp-whale[data-hovered="true"] .dwp-peek, .dwp-whale[data-focused="true"] .dwp-peek { opacity: 1; transform: translateX(calc(-50% + var(--dwp-peek-shift, 0px))) translateY(0) scale(1); }
-.dwp-whale[data-phase="active"] .dwp-peek, .dwp-whale[data-phase="diving"] .dwp-peek, .dwp-whale[data-dragging="true"] .dwp-peek { opacity: 0 !important; }
+.dwp-whale[data-phase="active"] .dwp-peek, .dwp-whale[data-phase="diving"] .dwp-peek, .dwp-whale[data-phase^="feedback-"] .dwp-peek, .dwp-whale[data-dragging="true"] .dwp-peek { opacity: 0 !important; }
 .dwp-peek-dots { position: absolute; left: calc(50% - var(--dwp-peek-shift, 0px)); bottom: -11px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 2.5px; pointer-events: none; }
 .dwp-peek[data-below="true"] .dwp-peek-dots { bottom: auto; top: -11px; flex-direction: column-reverse; }
 .dwp-peek-dot-lg, .dwp-peek-dot-sm { border-radius: 50%; background: var(--dwp-bg); border: 1px solid var(--dwp-border); box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08); }
@@ -186,7 +186,7 @@ export const SETTINGS_EXTRA_STYLES = `
 [data-knobs-scope="@miorin/dsh-whale-post"] .dwp-inline-controls { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 [data-knobs-scope="@miorin/dsh-whale-post"] .dwp-custom-strip { margin-top: 8px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 [data-knobs-scope="@miorin/dsh-whale-post"] .dwp-custom-thumb { width: 28px; height: 28px; border-radius: 7px; object-fit: contain; border: 0.5px solid var(--dsw-alias-border-l2, rgba(15, 23, 42, 0.14)); background: var(--dsw-alias-bg-layer-2, rgba(15, 23, 42, 0.04)); padding: 2px; box-sizing: border-box; flex: 0 0 auto; }
-[data-knobs-scope="@miorin/dsh-whale-post"] .dwp-custom-meta { font-size: 12px; line-height: 16px; color: var(--dsw-alias-label-secondary, #475569); max-width: 220px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+[data-knobs-scope="@miorin/dsh-whale-post"] .dwp-custom-meta { font-size: 12px; line-height: 16px; color: var(--dsw-alias-label-secondary, #475569); }
 [data-dsh-aggregate-member] [data-knobs-scope="@miorin/dsh-whale-post"] .dwp-custom-strip { margin-top: 5px; }
 [data-dsh-aggregate-member] [data-knobs-scope="@miorin/dsh-whale-post"] .dwp-custom-meta { font-size: 11.5px; }
 `

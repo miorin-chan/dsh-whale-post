@@ -227,6 +227,17 @@ export function createWhaleLifecycle(options: {
     }
 
     const cap = effectiveMaxVisible(prefs.maxVisible, geom)
+    // Trim excess non-active whales gracefully when cap shrinks (e.g. narrow resize or maxVisible lowered).
+    const liveList = [...whales.values()].filter(w => !isExiting(w.phase))
+    if (liveList.length > cap) {
+      let excess = liveList.length - cap
+      for (const w of liveList.reverse()) {
+        if (excess <= 0) break
+        if (w.phase === 'active') continue
+        beginExit(w, 'feedback-external', false)
+        excess -= 1
+      }
+    }
     const waiting = eligible.filter(r => !dismissed.has(r.key))
     let spawned = false
     for (const row of waiting) {

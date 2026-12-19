@@ -300,6 +300,22 @@ test('layout respects pointer guard, inward facing, narrow cap, and resize clamp
   const clamped = plugin.clampWhalePosition({ nx: 1, ny: 1 }, NARROW_GEOM, [{ x: NARROW_GEOM.safeRight, y: NARROW_GEOM.safeBottom }])
   assert.ok(clamped.x >= NARROW_GEOM.safeLeft && clamped.x <= NARROW_GEOM.safeRight)
   assert.ok(clamped.y >= NARROW_GEOM.safeTop && clamped.y <= NARROW_GEOM.safeBottom)
+
+  // Regression: display:contents slot wrappers (0x0 rect) fall through to child box & avoid centered composer obstacle
+  const dom = new JSDOM('<!doctype html><html><body><div data-slot="main"><div id="main-inner"></div></div><div data-slot="conversation.composer"><div id="comp-inner"></div></div></body></html>')
+  Object.defineProperty(dom.window, 'innerWidth', { value: 1440 })
+  Object.defineProperty(dom.window, 'innerHeight', { value: 900 })
+  const zero = () => ({ left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 })
+  dom.window.document.querySelector('[data-slot="main"]')!.getBoundingClientRect = zero as never
+  dom.window.document.getElementById('main-inner')!.getBoundingClientRect = () => ({ left: 280, top: 0, right: 1440, bottom: 900, width: 1160, height: 900 }) as never
+  dom.window.document.querySelector('[data-slot="conversation.composer"]')!.getBoundingClientRect = zero as never
+  dom.window.document.getElementById('comp-inner')!.getBoundingClientRect = () => ({ left: 480, top: 420, right: 1240, bottom: 560, width: 760, height: 140 }) as never
+  const measured = plugin.measurePondGeometry(dom.window.document)
+  assert.ok(measured.safeLeft >= 280 + 14 + plugin.WHALE_HALF_W, `safeLeft stays inside main column (got ${measured.safeLeft})`)
+  assert.ok(measured.obstacle && measured.obstacle.top <= 400 && measured.obstacle.bottom >= 580)
+  const avoidSlot = plugin.allocateWhaleSlot({ key: 'obs:1', zone: 'free', geom: measured, occupied: [], pointer: null })
+  assert.ok(avoidSlot.x >= measured.safeLeft)
+  dom.window.close()
 })
 
 test('lifecycle filters non-attention/navigation rows, enforces FIFO cap, click guard, dismiss/recall, and Inbox Zero', async () => {
@@ -366,7 +382,33 @@ test('lifecycle filters non-attention/navigation rows, enforces FIFO cap, click 
   await new Promise(r => setTimeout(r, 60))
   assert.deepEqual(life.getSnapshot().whales.map(w => w.key), ['approvals:3'])
 
-  // User clicks last remaining whale 3 and it finishes with receipt='success' -> Inbox Zero ripple + clear sound!
+  // Shrinking maxVisible / narrow viewport trims excess non-active whales back into the queue
+  life.sync({
+    feed: makeFeed([makeRow('a', { sessionId: 'bg' }), makeRow('b', { sessionId: 'bg' }), makeRow('c', { sessionId: 'bg' })]),
+    prefs: { ...basePrefs, maxVisible: 4, onlyOtherSessions: true },
+    geom: WIDE_GEOM,
+    currentSessionId: 'sess-current',
+  })
+  await new Promise(r => setTimeout(r, 60))
+  assert.equal(life.getSnapshot().whales.length, 3)
+  life.sync({
+    feed: makeFeed([makeRow('a', { sessionId: 'bg' }), makeRow('b', { sessionId: 'bg' }), makeRow('c', { sessionId: 'bg' })]),
+    prefs: { ...basePrefs, maxVisible: 4, onlyOtherSessions: true },
+    geom: NARROW_GEOM,
+    currentSessionId: 'sess-current',
+  })
+  await new Promise(r => setTimeout(r, 60))
+  assert.equal(life.getSnapshot().whales.length, 2)
+  assert.equal(life.getSnapshot().queuedCount, 1)
+
+  // Restore single whale 3 and let user handle it with receipt='success' -> Inbox Zero ripple + clear sound!
+  life.sync({
+    feed: makeFeed([makeRow('3', { sessionId: undefined })]),
+    prefs: { ...basePrefs, onlyOtherSessions: true },
+    geom: WIDE_GEOM,
+    currentSessionId: 'sess-current',
+  })
+  await new Promise(r => setTimeout(r, 60))
   clock += 300
   assert.ok(life.markActivated('approvals:3'))
   life.sync({
