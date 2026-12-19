@@ -36,6 +36,5 @@
 
 ## 实拍截图
 
-![大肥鱼破水探头，悬停气泡显示待处理请求摘要](docs/assets/screenshots/main-light.png)
-
-[深色模式主图](docs/assets/screenshots/main-dark.png)
+<picture> <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/main-dark.png"> <img
+width="198" alt="大肥鱼破水探头，悬停气泡显示待处理请求摘要" src="docs/assets/screenshots/main-light.png"> </picture>
