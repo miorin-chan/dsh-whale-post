@@ -12,7 +12,7 @@ import { registerSettings } from './settings.js'
 import { createSoundEngine } from './sound.js'
 import { PondOverlay } from './view.js'
 
-export const inject = ['locale', 'slots', 'layout']
+export const inject = ['locale', 'slots', 'layout', 'sessions']
 
 const OVERLAY_SLOT = 'shell.overlay'
 
@@ -28,8 +28,8 @@ export function apply(ctx: Context): void {
 
   ctx.effect(() => ctx.slots.inject(OVERLAY_SLOT, () => ctx.slots.register({
     name: OVERLAY_SLOT, id: NS, order: 95, locale: NS,
-  }, ({ t, usePanelInfo, useSessions }) => createElement(PondOverlay, {
-    ctx, bridge, prefsStore: prefs, sound, t, usePanelInfo, useSessions,
+  }, ({ t, usePanelInfo }) => createElement(PondOverlay, {
+    ctx, bridge, prefsStore: prefs, sound, t, usePanelInfo,
   }))), `${NS}: overlay`)
 
   ctx.inject([ACTIVITY_HUB_SERVICE] as never, (scope: Context) => {

@@ -6,7 +6,7 @@ import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/c
 import type { PanelInfo } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { IconCloseOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { ActivityFeedSnapshot, ActivityItem, HubBridge } from './hub-client.js'
+import type { ActivityItem, HubBridge } from './hub-client.js'
 import type { NS } from './locale.js'
 import { buoyPosition, measurePondGeometry, type PondGeometry } from './pond-layout.js'
 import type { PreferencesStore, WhalePreferences } from './preferences.js'
@@ -21,7 +21,7 @@ import {
   type WhalePhase,
 } from './whale-lifecycle.js'
 
-const EMPTY_FEED: ActivityFeedSnapshot = { rows: [], attentionKeys: [], attentionRevision: 0 }
+const noSubscription = () => () => {}
 const DRAG_THRESHOLD_PX = 6
 
 const selectMainSessionId = (state: SessionListState): string | undefined =>
@@ -365,39 +365,70 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, t, onActivate, registerBut
   )
 }
 
-export function PondOverlay({ ctx, bridge, prefsStore, sound, t, usePanelInfo, useSessions }: PropsLocale<typeof NS>
-  & Pick<PropsRuntime<'shell.overlay'>, 'usePanelInfo' | 'useSessions'>
+export function PondOverlay({ ctx, bridge, prefsStore, sound, t, usePanelInfo }: PropsLocale<typeof NS>
+  & Pick<PropsRuntime<'shell.overlay'>, 'usePanelInfo'>
   & { readonly ctx: Context; readonly bridge: HubBridge; readonly prefsStore: PreferencesStore; readonly sound: SoundEngine }) {
-  const connection = useSyncExternalStore(bridge.connection.subscribe, bridge.connection.getSnapshot)
-  const prefs = useSyncExternalStore(prefsStore.subscribe, prefsStore.getSnapshot)
+  const { hub } = useSyncExternalStore(bridge.connection.subscribe, bridge.connection.getSnapshot)
   const inConversation = usePanelInfo((state: PanelInfo) => state.activePanelId === null)
-  const currentSessionId = useSessions(selectMainSessionId)
-  const feed = useSyncExternalStore(
-    (l) => connection.hub ? connection.hub.feed.subscribe(l) : () => {},
-    () => connection.hub ? connection.hub.feed.getSnapshot() : EMPTY_FEED,
-  )
-
-  const soundEnabledRef = useRef(prefs.soundEnabled)
-  soundEnabledRef.current = prefs.soundEnabled
-  const lifecycle = useMemo(() => createWhaleLifecycle({ onSound: cue => sound.play(cue, soundEnabledRef.current) }), [sound])
+  const visible = !!hub && inConversation
+  const prefs = useSyncExternalStore(visible ? prefsStore.subscribe : noSubscription,
+    () => visible ? prefsStore.getSnapshot() : null)
+  const lifecycle = useMemo(() => createWhaleLifecycle({
+    onSound: cue => sound.play(cue, prefsStore.getSnapshot().soundEnabled),
+  }), [sound, prefsStore])
   useEffect(() => () => lifecycle.dispose(), [lifecycle])
 
-  const pond = useSyncExternalStore(lifecycle.subscribe, lifecycle.getSnapshot)
-  const [geom, setGeom] = useState<PondGeometry>(() => measurePondGeometry())
+  const pond = useSyncExternalStore(visible ? lifecycle.subscribe : noSubscription, () => {
+    if (!visible) return null
+    const state = lifecycle.getSnapshot()
+    return state.whales.length || state.ripples.length || state.queuedCount || state.dismissedCount ? state : null
+  })
+  const [geom, setGeom] = useState<PondGeometry>()
   const buttonsRef = useRef(new Map<string, HTMLButtonElement>())
 
   useEffect(() => {
-    const hub = connection.hub
-    if (!hub?.suppressAutoExpand || !prefs.suppressAutoExpand || !inConversation) return
+    if (!hub?.suppressAutoExpand || !prefs?.suppressAutoExpand) return
     return hub.suppressAutoExpand()
-  }, [connection.hub, prefs.suppressAutoExpand, inConversation])
+  }, [hub, prefs?.suppressAutoExpand])
+
+  const requestSync = useRef<() => void>(null)
+  useEffect(() => { requestSync.current?.() }, [prefs])
 
   useEffect(() => {
-    const updateGeom = () => {
-      const next = measurePondGeometry()
-      setGeom(next)
-      lifecycle.relayout(next, prefsStore.getSnapshot().zone)
+    // The first feed, sound cues and timers belong to the pond even when no surface is visible.
+    // Sample once per synchronous burst so a transient removal cannot start an irreversible dive.
+    let active = true
+    let queued = false
+    let layout: PondGeometry | undefined
+    let currentSessionId: string | undefined
+    const readMainSession = () => prefsStore.getSnapshot().onlyOtherSessions
+      ? selectMainSessionId(ctx.sessions.list.getSnapshot()) : undefined
+    const sync = () => {
+      queued = false
+      if (!active || bridge.connection.getSnapshot().hub !== hub) return
+      const prefs = prefsStore.getSnapshot()
+      if (!layout) {
+        layout = measurePondGeometry()
+        if (visible) setGeom(layout)
+        lifecycle.relayout(layout, prefs.zone)
+      }
+      // A session switch and its pending requests can arrive in either order in one turn.
+      currentSessionId = readMainSession()
+      lifecycle.sync({ feed: hub?.feed.getSnapshot() ?? null, prefs, geom: layout, currentSessionId })
     }
+    const schedule = () => {
+      if (!active || queued) return
+      queued = true
+      queueMicrotask(sync)
+    }
+    requestSync.current = schedule
+    const updateGeom = () => { layout = undefined; schedule() }
+    const stopFeed = hub?.feed.subscribe(schedule)
+    const stopSessions = hub && ctx.sessions.list.subscribe(() => {
+      if (!queued && readMainSession() !== currentSessionId) schedule()
+    })
+    // While visible the React preference subscription already requests a sync.
+    const stopPrefs = visible ? undefined : prefsStore.subscribe(schedule)
     const onPointer = (e: PointerEvent) => lifecycle.setPointer({ x: e.clientX, y: e.clientY })
     const onGesture = () => sound.unlock()
     window.addEventListener('resize', updateGeom)
@@ -410,23 +441,23 @@ export function PondOverlay({ ctx, bridge, prefsStore, sound, t, usePanelInfo, u
       const composer = document.querySelector('[data-slot="conversation.composer"]')
       if (composer) ro.observe(composer)
     }
-    updateGeom()
+    schedule()
     return () => {
+      active = false
+      requestSync.current = null
+      stopFeed?.()
+      stopSessions?.()
+      stopPrefs?.()
       window.removeEventListener('resize', updateGeom)
       window.removeEventListener('pointermove', onPointer)
       window.removeEventListener('pointerdown', onGesture)
       window.removeEventListener('keydown', onGesture)
       ro?.disconnect()
     }
-  }, [lifecycle, prefsStore, sound, inConversation])
+  }, [ctx, lifecycle, bridge, hub, prefsStore, sound, visible])
 
-  useEffect(() => {
-    lifecycle.sync({ feed: connection.hub ? feed : null, prefs, geom, currentSessionId })
-  }, [lifecycle, connection.hub, feed, prefs, geom, currentSessionId])
-
-  if (!connection.hub || !inConversation) return null
+  if (!hub || !prefs || !pond || !geom) return null
   const hasBuoy = pond.queuedCount > 0 || pond.dismissedCount > 0
-  if (pond.whales.length === 0 && pond.ripples.length === 0 && !hasBuoy) return null
 
   const registerButton = (key: string, el: HTMLButtonElement | null) => {
     if (el) buttonsRef.current.set(key, el)
@@ -434,10 +465,12 @@ export function PondOverlay({ ctx, bridge, prefsStore, sound, t, usePanelInfo, u
   }
 
   const handleActivate = (whale: WhaleEntity, button: HTMLButtonElement, event: MouseEvent, fromKeyboard: boolean) => {
-    if (!connection.hub || !lifecycle.canActivate(whale.key)) return
+    if (bridge.connection.getSnapshot().hub !== hub || !lifecycle.canActivate(whale.key)) return
+    // A replacement can arrive between rendering this button and flushing the feed batch.
+    if (!hub.feed.getSnapshot().rows.some(row => row.key === whale.key && row.item === whale.row.item)) return
     const row = lifecycle.markActivated(whale.key)
     if (!row) return
-    connection.hub.activate(row.sourceId, row.item.id, {
+    hub.activate(row.sourceId, row.item.id, {
       rowElement: button, event, surface: 'overlay',
       focusFallback: () => {
         if (!fromKeyboard) return
@@ -483,7 +516,7 @@ export function PondOverlay({ ctx, bridge, prefsStore, sound, t, usePanelInfo, u
           title={buoyLabel}
           onClick={() => {
             if (pond.dismissedCount > 0) lifecycle.recallDismissed()
-            else if (!connection.hub?.surface.getSnapshot().wide) ctx.layout.toggleSidebar()
+            else if (!hub.surface.getSnapshot().wide) ctx.layout.toggleSidebar()
           }}
         >
           <span className="dwp-buoy-dot" aria-hidden="true" />

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import { JSDOM } from 'jsdom'
 import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -117,7 +117,7 @@ const NARROW_GEOM: PondGeometry = {
 }
 
 test('registers locale (8 languages with key parity), settings, overlay, weak hub bridge, and disposes cleanly', () => {
-  assert.deepEqual(plugin.inject, ['locale', 'slots', 'layout'])
+  assert.deepEqual(plugin.inject, ['locale', 'slots', 'layout', 'sessions'])
   const locales = Object.keys(plugin.LABELS)
   assert.deepEqual(locales.sort(), ['de', 'en', 'es', 'fr', 'ja', 'pt', 'ru', 'zh'])
   const enKeys = Object.keys(plugin.LABELS.en).sort()
@@ -440,6 +440,18 @@ test('lifecycle filters non-attention/navigation rows, enforces FIFO cap, click 
   life.dispose()
 })
 
+function audioContext(note: (hz: number) => void, close = () => {}) {
+  const param = { setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} }
+  return {
+    state: 'running', currentTime: 0, destination: {} as AudioNode, resume() {}, close,
+    createOscillator: () => ({
+      frequency: { ...param, setValueAtTime: note }, connect() {}, start() {}, stop() {},
+    } as unknown as OscillatorNode),
+    createBiquadFilter: () => ({ frequency: param, Q: param, connect() {} } as unknown as BiquadFilterNode),
+    createGain: () => ({ gain: param, connect() {} } as unknown as GainNode),
+  }
+}
+
 test('sound engine unlocks lazily, throttles emerge, respects mute/hidden, and disposes cleanly', () => {
   let clock = 1000
   let hidden = false
@@ -449,27 +461,7 @@ test('sound engine unlocks lazily, throttles emerge, respects mute/hidden, and d
 
   const makeAudioCtx = () => {
     created += 1
-    return {
-      state: 'running',
-      currentTime: 0,
-      destination: {} as AudioNode,
-      resume() {},
-      close() { closed = true },
-      createOscillator() {
-        notes += 1
-        return {
-          type: 'sine',
-          frequency: { setValueAtTime() {}, exponentialRampToValueAtTime() {} },
-          connect() {}, start() {}, stop() {},
-        } as unknown as OscillatorNode
-      },
-      createBiquadFilter() {
-        return { type: 'lowpass', frequency: { setValueAtTime() {} }, Q: { setValueAtTime() {} }, connect() {} } as unknown as BiquadFilterNode
-      },
-      createGain() {
-        return { gain: { setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect() {} } as unknown as GainNode
-      },
-    }
+    return audioContext(() => { notes += 1 }, () => { closed = true })
   }
 
   const engine = plugin.createSoundEngine({ now: () => clock, isDocumentHidden: () => hidden, createContext: makeAudioCtx })
@@ -503,8 +495,11 @@ test('sound engine unlocks lazily, throttles emerge, respects mute/hidden, and d
   assert.equal(closed, true)
 })
 
-test('PondOverlay and WhaleSettings render in React, suppress auto-expand, forward clicks, and hide off conversation', async () => {
-  const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { url: 'http://localhost/' })
+function mountPond(test: TestContext, initialRows: ActivityRow[] = []) {
+  test.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 })
+  const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { url: 'http://localhost/', pretendToBeVisual: true })
+  const notes: number[] = []
+  Object.defineProperty(dom.window, 'AudioContext', { value: function () { return audioContext(hz => notes.push(hz)) } })
   const prevWin = globalThis.window
   const prevDoc = globalThis.document
   const prevAct = (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT
@@ -512,10 +507,14 @@ test('PondOverlay and WhaleSettings render in React, suppress auto-expand, forwa
   ;(globalThis as Record<string, unknown>).document = dom.window.document
   ;(globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
 
-  let feed = makeFeed([makeRow('42', { title: 'Run tests', subtitle: 'Auth refactor' })])
+  let feed = makeFeed(initialRows)
   const feedListeners = new Set<() => void>()
+  const publish = (...rows: ActivityRow[]) => {
+    feed = makeFeed(rows)
+    for (const listener of [...feedListeners]) listener()
+  }
   let suppressedCount = 0
-  const activations: { sourceId: string; itemId: string; surface: string; hasFallback: boolean }[] = []
+  const activations: Parameters<CompatibleActivityHub['activate']>[] = []
 
   const hub: CompatibleActivityHub = {
     version: 1,
@@ -524,9 +523,7 @@ test('PondOverlay and WhaleSettings render in React, suppress auto-expand, forwa
       getSnapshot: () => feed,
       subscribe: (l) => { feedListeners.add(l); return () => { feedListeners.delete(l) } },
     },
-    activate(sourceId, itemId, context) {
-      activations.push({ sourceId, itemId, surface: context.surface, hasFallback: typeof context.focusFallback === 'function' })
-    },
+    activate(...args) { activations.push(args) },
     suppressAutoExpand() {
       suppressedCount += 1
       return () => { suppressedCount -= 1 }
@@ -537,9 +534,24 @@ test('PondOverlay and WhaleSettings render in React, suppress auto-expand, forwa
   let settingsRender: ((props: Record<string, unknown>) => React.ReactNode) | undefined
   let hubScopeFn: ((scope: unknown) => void) | undefined
   const effects: (() => void)[] = []
+  const sessionListeners = new Set<() => void>()
+  const sessionState = (id: string) => ({ byId: { [id]: { id, retainedBy: { mainView: 1 } } } })
+  let sessions = sessionState('sess-1')
+  const list = {
+    getSnapshot: () => sessions,
+    subscribe(listener: () => void) {
+      sessionListeners.add(listener)
+      return () => { sessionListeners.delete(listener) }
+    },
+  }
+  const select = (id: string) => {
+    sessions = sessionState(id)
+    for (const fn of [...sessionListeners]) fn()
+  }
 
   plugin.apply({
     effect(fn: () => (() => void) | void) { const d = fn(); if (typeof d === 'function') effects.push(d); return d },
+    sessions: { list },
     locale: { register: () => () => {} },
     slots: {
       inject: (_n: string, m: () => () => void) => m(),
@@ -557,60 +569,227 @@ test('PondOverlay and WhaleSettings render in React, suppress auto-expand, forwa
   const t = (k: keyof typeof plugin.LABELS.en) => plugin.LABELS.en[k]
   const container = dom.window.document.getElementById('root')!
   const root = createRoot(container)
-  let activePanelId: string | null = null
+  let commits = 0
+  let detachHub: (() => void) | undefined
+  const connect = () => act(async () => {
+    hubScopeFn!({
+      get: () => hub,
+      effect(fn: () => () => void) { detachHub = fn() },
+    })
+  })
 
-  const renderBoth = (view: 'summary' | 'page' = 'page') => act(async () => {
+  const render = (activePanelId: string | null, view: 'summary' | 'page' = 'page') => act(async () => {
     root.render(React.createElement(React.Fragment, null,
-      overlayRender!({
+      React.createElement(React.Profiler, { id: 'pond', onRender: () => { commits++ } }, overlayRender!({
         t,
         usePanelInfo: (sel: (s: { activePanelId: string | null }) => unknown) => sel({ activePanelId }),
-        useSessions: (sel: (s: { byId: Record<string, { id: string; retainedBy: { mainView?: number } }> }) => unknown) =>
-          sel({ byId: { 'sess-1': { id: 'sess-1', retainedBy: { mainView: 1 } } } }),
-      }),
+      })),
       settingsRender!({ view, t }),
     ))
   })
 
-  try {
-    // Summary view renders nothing; page view shows hub-missing warning before hub connects
-    await renderBoth('summary')
-    assert.equal(container.querySelector('[data-knobs-scope]'), null)
-    await renderBoth('page')
-    assert.equal(container.querySelector('[data-dsh-whale-hub-notice="missing"]') !== null, true)
-    assert.equal(container.querySelector('[data-dsh-whale-post]'), null)
-
-    // Attach compatible hub -> warning disappears, whale emerges, auto-expand is suppressed
-    let detachHub: (() => void) | undefined
-    await act(async () => {
-      hubScopeFn!({
-        get: () => hub,
-        effect(fn: () => (() => void) | void) { const d = fn(); if (typeof d === 'function') detachHub = d },
-      })
-    })
-    assert.equal(container.querySelector('[data-dsh-whale-hub-notice]'), null)
-    assert.equal(suppressedCount, 1)
-    const whaleBtn = container.querySelector<HTMLButtonElement>('.dwp-btn')
-    assert.ok(whaleBtn, 'whale button rendered in overlay')
-
-    // Wait past 180ms click guard and click -> forwards to hub.activate with surface:'overlay'
-    await new Promise(r => setTimeout(r, 200))
-    await act(async () => { whaleBtn.click() })
-    assert.equal(activations.length, 1)
-    assert.deepEqual(activations[0], { sourceId: 'approvals', itemId: '42', surface: 'overlay', hasFallback: true })
-
-    // Navigating away from conversation hides overlay and releases auto-expand suppression
-    activePanelId = 'plugins'
-    await renderBoth('page')
-    assert.equal(container.querySelector('[data-dsh-whale-post]'), null)
-    assert.equal(suppressedCount, 0)
-
-    await act(async () => { detachHub?.() })
-  } finally {
+  test.after(async () => {
     await act(async () => { root.unmount() })
+    detachHub?.()
     for (const d of effects) d()
     ;(globalThis as Record<string, unknown>).window = prevWin
     ;(globalThis as Record<string, unknown>).document = prevDoc
     ;(globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = prevAct
     dom.window.close()
+    assert.equal(feedListeners.size, 0)
+    assert.equal(sessionListeners.size, 0)
+    assert.equal(suppressedCount, 0)
+  })
+  return {
+    container, render, connect, publish, select, notes, activations, feedListeners,
+    commits: () => commits, suppressed: () => suppressedCount, disconnect: () => detachHub?.(),
+    tick: (ms: number) => act(async () => { test.mock.timers.tick(ms) }),
   }
+}
+
+test('PondOverlay and WhaleSettings render in React, suppress auto-expand, forward clicks, and hide off conversation', async test => {
+  const row = makeRow('42', { title: 'Run tests', subtitle: 'Auth refactor' })
+  const { container, render, connect, disconnect, tick, activations, suppressed, feedListeners } = mountPond(test, [row])
+  await render(null, 'summary')
+  assert.equal(container.querySelector('[data-knobs-scope]'), null)
+  await render(null)
+  assert.ok(container.querySelector('[data-dsh-whale-hub-notice="missing"]'))
+  assert.equal(container.querySelector('[data-dsh-whale-post]'), null)
+
+  await connect()
+  assert.equal(container.querySelector('[data-dsh-whale-hub-notice]'), null)
+  assert.equal(suppressed(), 1)
+  const whaleBtn = container.querySelector<HTMLButtonElement>('.dwp-btn')!
+  assert.ok(whaleBtn)
+  await act(async () => { whaleBtn.click() })
+  assert.equal(activations.length, 0, '180ms guard blocks premature clicks')
+  await tick(200)
+  await act(async () => { whaleBtn.click() })
+  assert.equal(activations.length, 1)
+  const [sourceId, itemId, context, expected] = activations[0]
+  assert.deepEqual([sourceId, itemId, context.surface], ['approvals', '42', 'overlay'])
+  assert.equal(typeof context.focusFallback, 'function')
+  assert.equal(expected, row.item)
+
+  await render('plugins')
+  assert.equal(container.querySelector('[data-dsh-whale-post]'), null)
+  assert.equal(suppressed(), 0)
+  await act(async () => { disconnect() })
+  assert.equal(feedListeners.size, 0)
+})
+
+test('off-conversation feed batches, sound, timers and resize stay live without React commits', async test => {
+  const { render, connect, disconnect, publish, commits, notes, tick, container, suppressed, activations, feedListeners } = mountPond(test)
+  await render('plugins')
+  window.dispatchEvent(new window.Event('pointerdown'))
+  await connect() // Even an empty feed consumes the silent initial batch.
+  const hidden = commits()
+  await act(async () => { publish() })
+  await act(async () => { publish(makeRow('job', { urgency: 'active' })) })
+  await act(async () => { publish(makeRow('transient')); publish() })
+  assert.deepEqual(notes, [])
+  assert.equal(commits(), hidden, 'no commits for unrelated and transient rows')
+
+  await act(async () => { publish(makeRow('one')) })
+  await tick(370)
+  await tick(180)
+  const latest = makeRow('one')
+  await act(async () => { publish(latest) })
+  await act(async () => { window.dispatchEvent(new window.Event('resize')) })
+  assert.equal(commits(), hidden, 'no commits for new items, timers, replacements or resize')
+  assert.equal(feedListeners.size, 1)
+  assert.deepEqual(notes, [480])
+  await render(null)
+  assert.equal(suppressed(), 1)
+  assert.equal(container.querySelector('.dwp-whale')?.getAttribute('data-phase'), 'floating')
+  assert.deepEqual(notes, [480], 'returning does not replay the cue')
+  await act(async () => { container.querySelector<HTMLButtonElement>('.dwp-btn')!.click() })
+  assert.equal(activations[0][3], latest.item, 'same-key replacement uses the current hub identity')
+  await act(async () => { publish(makeRow('one', { active: true })) })
+  assert.ok(container.querySelector('[data-phase="active"]'))
+  await act(async () => { publish(latest) })
+  assert.ok(container.querySelector('[data-phase="floating"]'), 'closing the dialog restores the whale')
+
+  await render('settings')
+  assert.equal(suppressed(), 0)
+  const away = commits()
+  await act(async () => { publish(makeRow('one', { receipt: 'success', interactive: false })) })
+  await tick(250)
+  await tick(670)
+  await tick(400)
+  assert.equal(commits(), away, 'feedback, dive, ripple cleanup and refill stay off React')
+  assert.deepEqual(notes, [480, 620, 587, 880], 'emerge, tap and Inbox Zero')
+  await render(null)
+  assert.equal(container.querySelector('[data-dsh-whale-post]'), null)
+  const idle = commits()
+  await act(async () => { publish(makeRow('info', { urgency: 'info' })) })
+  assert.equal(commits(), idle, 'an empty visible pond ignores unrelated rows')
+  const [late] = feedListeners
+  await act(async () => { publish(makeRow('late')); disconnect() })
+  await act(async () => { late() })
+  assert.deepEqual(notes, [480, 620, 587, 880], 'a disconnected hub cannot deliver queued or late cues')
+})
+
+test('hidden settings update filtering, sound and suppression without rendering the pond', async test => {
+  const { container, render, connect, publish, select, notes, suppressed, commits, feedListeners, tick } = mountPond(test)
+  const toggle = (name: string) => act(async () => {
+    container.querySelector<HTMLButtonElement>(`[data-dsh-whale-${name}] [role="switch"]`)!.click()
+  })
+  await render('plugins')
+  await connect()
+  window.dispatchEvent(new window.Event('keydown'))
+  const hidden = commits()
+  await toggle('quiet-sidebar')
+  await toggle('other-sessions')
+  const current = makeRow('current')
+  await act(async () => { publish(current) })
+  await toggle('sound')
+  await act(async () => { publish(current, makeRow('other', { sessionId: 'sess-2' })) })
+  await tick(550)
+  assert.deepEqual(notes, [], 'current session is filtered and background cue is muted')
+  await toggle('sound')
+  await toggle('other-sessions')
+  assert.deepEqual(notes, [480], 'unfiltering the pending request takes effect without a feed update')
+  assert.equal(commits(), hidden)
+  await render(null)
+  assert.equal(suppressed(), 0)
+  assert.equal(container.querySelectorAll('.dwp-btn').length, 2)
+  await toggle('quiet-sidebar')
+  assert.equal(suppressed(), 1)
+  const [listener] = feedListeners
+  await toggle('other-sessions')
+  await act(async () => { select('sess-2') })
+  assert.ok(feedListeners.has(listener), 'preference and session changes do not reconnect the feed')
+  assert.ok(container.querySelector('[data-whale-key="approvals:other"][data-phase="feedback-external"]'))
+})
+
+for (const panel of [null, 'plugins']) {
+  test(`only-other-sessions samples the current session and pending row together on ${panel ?? 'conversation'}`, async test => {
+    const { container, render, connect, publish, select, notes, commits } = mountPond(test)
+    await render(panel)
+    await connect()
+    window.dispatchEvent(new window.Event('keydown'))
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-dsh-whale-other-sessions] [role="switch"]')!.click()
+    })
+    const before = commits()
+    await act(async () => { publish(makeRow('new', { sessionId: 'sess-2' })); select('sess-2') })
+    await act(async () => { select('sess-1'); publish(makeRow('current')) })
+    assert.deepEqual(notes, [], 'neither event order announces a request for the main session')
+    assert.equal(commits(), before)
+    await act(async () => { select('sess-2') })
+    assert.deepEqual(notes, [480], 'changing the main session alone can reveal a pending request')
+    if (panel) assert.equal(commits(), before)
+    await render(null)
+    assert.ok(container.querySelector('[data-whale-key="approvals:current"][data-phase="emerging"]'))
+    assert.equal(container.querySelectorAll('.dwp-btn').length, 1)
+    assert.deepEqual(notes, [480])
+  })
+}
+
+test('hidden backlog, FIFO cap, dismissal, keyboard focus and stale clicks survive panel changes', async test => {
+  const rows = ['a', 'b', 'c'].map(id => makeRow(id))
+  const { render, connect, publish, commits, notes, tick, container, activations } = mountPond(test, rows)
+  const buttons = () => [...container.querySelectorAll<HTMLButtonElement>('.dwp-btn')]
+  await render('settings')
+  window.dispatchEvent(new window.Event('keydown'))
+  await connect()
+  const hidden = commits()
+  await tick(550)
+  await act(async () => {
+    Object.defineProperty(window, 'innerWidth', { value: 640 })
+    window.dispatchEvent(new window.Event('resize'))
+  })
+  await tick(140)
+  await tick(670)
+  await tick(250)
+  assert.equal(commits(), hidden)
+  assert.deepEqual(notes, [], 'initial backlog and cap trim are silent')
+  await render(null)
+  assert.equal(buttons().length, 2)
+  assert.equal(container.querySelector('.dwp-buoy')?.textContent, '+1')
+  await act(async () => { container.querySelector<HTMLButtonElement>('.dwp-dismiss')!.click() })
+  await render('plugins')
+  await tick(670)
+  await tick(550)
+  await render(null)
+  assert.deepEqual([...container.querySelectorAll('.dwp-whale')].map(el => el.getAttribute('data-whale-key')), ['approvals:b', 'approvals:c'])
+  assert.equal(container.querySelector('.dwp-buoy')?.textContent, '+1')
+  assert.deepEqual(notes, [680, 480], 'dismissal and one refill')
+
+  const replacement = makeRow('b')
+  const visible = commits()
+  await act(async () => {
+    publish(rows[0], rows[2])
+    publish(rows[0], replacement, rows[2])
+    buttons()[0].click()
+  })
+  assert.equal(activations.length, 0, 'an old button cannot activate a same-key replacement before commit')
+  assert.equal(commits() - visible, 1, 'one update for one visible feed batch')
+  await act(async () => { buttons()[0].click() })
+  assert.equal(activations[0][3], replacement.item)
+  await act(async () => { activations[0][2].focusFallback!() })
+  assert.equal(document.activeElement, buttons()[1])
+  await act(async () => { publish(rows[0], makeRow('b', { receipt: 'error', interactive: false }), rows[2]) })
+  assert.ok(container.querySelector('[data-whale-key="approvals:b"][data-phase="feedback-reject"]'))
 })

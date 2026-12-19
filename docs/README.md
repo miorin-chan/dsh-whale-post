@@ -17,8 +17,10 @@
   仅将 `urgency === 'attention' && interactive === true && !receipt && !navigation` 的条目映射到水面；
   点击通过 `hub.activate(..., { surface: 'overlay', focusFallback })` 转发，
   复用原采集源的 `renderOverlay` 与 `keepMounted`。
-- **会话与面板感知**：利用 `shell.overlay` 标准 `usePanelInfo` 在非会话面板自动隐藏，
-  利用 `useSessions` 识别当前主视图会话（`(retainedBy.mainView ?? 0) > 0`）以支撑「仅提醒后台会话」开关。
+- **会话与面板感知**：利用 `shell.overlay` 标准 `usePanelInfo` 在非会话面板自动隐藏。
+  隐藏时水面退出 React 画面订阅，后台继续处理提示音、暂潜、排队和回执。
+  回到会话页时沿用当前进度。开启「仅提醒后台会话」时，同一批更新从 `ctx.sessions.list` 和中控台读取最新快照，
+  以 `(retainedBy.mainView ?? 0) > 0` 识别主视图会话，避免切换会话时误响。
   当条目未提供 `sessionId` 时默认放行，确保第三方或旧版采集源不会漏报。
 - **偏好与自定义形象存储**：使用浏览器 `localStorage` 键
   `dsh.whale-post.{skin,custom-image,zone,max-visible,sound-enabled,only-other-sessions,suppress-auto-expand}.v1`，
