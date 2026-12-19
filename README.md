@@ -38,3 +38,9 @@ or cancelling the underlying request—it remains waiting in Activity hub and ca
 - Pure client-side presentation layer; never modifies DSH core or collector state directly.
 - Auto-hides while viewing Settings or Plugins pages and respects `prefers-reduced-motion`.
 - Preferences and custom imported images are stored per-browser in `localStorage`.
+
+## Screenshots
+
+![Whale girl breaching with a peek bubble summarizing a pending request](docs/assets/screenshots/main-en-light.png)
+
+[Dark mode](docs/assets/screenshots/main-en-dark.png)

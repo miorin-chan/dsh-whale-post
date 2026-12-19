@@ -35,7 +35,8 @@
     "AGENTS.local.md",
     "docs/README.md",
     "docs/DETAIL.md",
-    "docs/DETAIL.zh.md"
+    "docs/DETAIL.zh.md",
+    "docs/assets/screenshots"
   ],
   "engines": {
     "dsh": ">=0.3.0-rc.4 <0.3.1-0"

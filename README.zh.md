@@ -33,3 +33,9 @@
 - 纯客户端呈现插件，不修改 DSH 本体，也不改动各采集源的核心逻辑。
 - 切换至设置页或插件管理页时自动隐藏，并完整遵循系统 `prefers-reduced-motion` 设置。
 - 所有偏好与自定义导入图片均保存在当前浏览器的 `localStorage` 中。
+
+## 实拍截图
+
+![大肥鱼破水探头，悬停气泡显示待处理请求摘要](docs/assets/screenshots/main-light.png)
+
+[深色模式主图](docs/assets/screenshots/main-dark.png)
