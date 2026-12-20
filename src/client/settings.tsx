@@ -4,9 +4,10 @@ import { useId, useRef, useState, useSyncExternalStore } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
 import {
-  Button, IconClockOutlineMedium, IconEyeOutlineMedium, IconLayersOutlineMedium, IconPanelLeftOutlineMedium,
-  IconPlayOutlineRegular, IconRefreshOutlineRegular, IconSparkleMedium, IconSpeakerOutlineMedium,
-  IconUploadOutlineMedium, IconUsersOutlineMedium, SegmentedControl, StateDot, Switch,
+  Button, IconCheckOutlineRegular, IconClockOutlineMedium, IconEyeOutlineMedium, IconLayersOutlineMedium,
+  IconPanelLeftOutlineMedium, IconPlayOutlineRegular, IconRefreshOutlineRegular, IconSparkleMedium,
+  IconSparkleRegular, IconSpeakerOutlineMedium, IconUploadOutlineMedium, IconUsersOutlineMedium,
+  SegmentedControl, StateDot, Switch,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import { KnobRow, KnobsPanel } from '@miorin/dsh-plugin-knobs-ui'
@@ -18,6 +19,7 @@ import {
 } from './preferences.js'
 import type { SoundEngine } from './sound.js'
 import { SETTINGS_EXTRA_STYLES } from './styles.js'
+import type { VisitorSignal } from './whale-lifecycle.js'
 
 const CONFIG_SLOT = 'plugins.bundle.config'
 const PACKAGE_NAME = `@miorin/${NS}`
@@ -33,11 +35,15 @@ const SIMPLE_SWITCHES = [
   { key: 'suppressAutoExpand', hint: 'suppressAutoExpandHint', Icon: IconPanelLeftOutlineMedium, marker: 'quiet-sidebar' },
 ] as const
 
-export function WhaleSettings({ t, bridge, store, sound }: PropsLocale<typeof NS> & {
-  readonly bridge: HubBridge; readonly store: PreferencesStore; readonly sound: SoundEngine
+export function WhaleSettings({ t, bridge, store, sound, visitorSignal }: PropsLocale<typeof NS> & {
+  readonly bridge: HubBridge
+  readonly store: PreferencesStore
+  readonly sound: SoundEngine
+  readonly visitorSignal: VisitorSignal
 }) {
   const { status: hubStatus } = useSyncExternalStore(bridge.connection.subscribe, bridge.connection.getSnapshot)
   const prefs = useSyncExternalStore(store.subscribe, store.getSnapshot)
+  const summonQueued = useSyncExternalStore(visitorSignal.subscribe, visitorSignal.isQueued)
   const [failedKey, setFailedKey] = useState<PreferenceKey | null>(null)
   const [imageError, setImageError] = useState<CustomImageError | null>(null)
   const pickerRef = useRef<HTMLInputElement>(null)
@@ -215,26 +221,49 @@ export function WhaleSettings({ t, bridge, store, sound }: PropsLocale<typeof NS
         wrap="wide"
         feedback={failedKey === 'casualVisit' ? { text: t('saveFailed'), tone: 'alert' } : undefined}
         control={
-          <SegmentedControl<CasualVisitCadence>
-            id={`${id}-casual-visit`}
-            label={`${heading} · ${t('casualVisit')}`}
-            value={prefs.casualVisit}
-            onChange={next => save('casualVisit', next)}
-            options={[
-              { value: 'off', label: t('casualVisitOff') },
-              { value: 'short', label: t('casualVisitShort') },
-              { value: 'medium', label: t('casualVisitMedium') },
-              { value: 'long', label: t('casualVisitLong') },
-            ]}
-          />
+          <div className="dwp-inline-controls">
+            <Button
+              variant="outline"
+              size="sm"
+              data-dsh-whale-summon=""
+              aria-pressed={summonQueued}
+              icon={summonQueued ? <IconCheckOutlineRegular size={13} /> : <IconSparkleRegular size={13} />}
+              onClick={() => visitorSignal.request()}
+            >
+              {t('casualVisitSummon')}
+            </Button>
+            <SegmentedControl<CasualVisitCadence>
+              id={`${id}-casual-visit`}
+              label={`${heading} · ${t('casualVisit')}`}
+              value={prefs.casualVisit}
+              onChange={(next) => {
+                if (next === 'off') visitorSignal.clear()
+                save('casualVisit', next)
+              }}
+              options={[
+                { value: 'off', label: t('casualVisitOff') },
+                { value: 'short', label: t('casualVisitShort') },
+                { value: 'medium', label: t('casualVisitMedium') },
+                { value: 'long', label: t('casualVisitLong') },
+              ]}
+            />
+          </div>
         }
       />
     </KnobsPanel>
   )
 }
 
-export function registerSettings(ctx: Context, bridge: HubBridge, store: PreferencesStore, sound: SoundEngine): void {
+export function registerSettings(
+  ctx: Context,
+  bridge: HubBridge,
+  store: PreferencesStore,
+  sound: SoundEngine,
+  visitorSignal: VisitorSignal,
+): void {
   ctx.effect(() => ctx.slots.inject(CONFIG_SLOT, () => ctx.slots.register({
     name: CONFIG_SLOT, key: PACKAGE_NAME, locale: NS,
-  }, ({ view, t }) => (view === 'page' ? <WhaleSettings t={t} bridge={bridge} store={store} sound={sound} /> : null))), `${NS}: settings`)
+  }, ({ view, t }) => (view === 'page'
+    ? <WhaleSettings t={t} bridge={bridge} store={store} sound={sound} visitorSignal={visitorSignal} />
+    : null))), `${NS}: settings`)
 }

@@ -26,6 +26,7 @@ assert.equal(registration.id, '@miorin/dsh-whale-post')
 const noopIcon = () => null
 const stubPrimitives = {
   Button: ({ children, ...props }: Record<string, unknown>) => React.createElement('button', { type: 'button', ...props }, children as React.ReactNode),
+  IconCheckOutlineRegular: noopIcon,
   IconClockOutlineMedium: noopIcon,
   IconCloseOutlineRegular: noopIcon,
   IconEyeOutlineMedium: noopIcon,
@@ -34,6 +35,7 @@ const stubPrimitives = {
   IconPlayOutlineRegular: noopIcon,
   IconRefreshOutlineRegular: noopIcon,
   IconSparkleMedium: noopIcon,
+  IconSparkleRegular: noopIcon,
   IconSpeakerOutlineMedium: noopIcon,
   IconUploadOutlineMedium: noopIcon,
   IconUsersOutlineMedium: noopIcon,
@@ -1086,7 +1088,7 @@ test('casual visitor lifecycle schedules random visits, enforces click guard, di
   assert.equal(life.getSnapshot().whales.length, 0)
 
   // Disabling casual visits while a visitor is floating dives it silently without happy exit
-  test.mock.timers.tick(5 * 60_000 + 20)
+  life.summonVisitor()
   test.mock.timers.tick(400)
   assert.equal(life.petWhale(plugin.VISITOR_WHALE_KEY), true)
   const beforeDisableSounds = sounds.length
@@ -1099,32 +1101,49 @@ test('casual visitor lifecycle schedules random visits, enforces click guard, di
   assert.equal(sounds.length, beforeDisableSounds, 'disabling feature dives visitor silently')
   assert.equal(life.getSnapshot().whales.length, 0)
 
+  // One-shot summon still works while cadence is 'off' without starting recurring timers afterward
+  life.summonVisitor()
+  assert.ok(life.getSnapshot().whales.some(w => w.kind === 'visitor'))
+  test.mock.timers.tick(400)
+  life.dismissVisitor(plugin.VISITOR_WHALE_KEY)
+  test.mock.timers.tick(150)
+  test.mock.timers.tick(700)
+  assert.equal(life.getSnapshot().whales.length, 0)
+  test.mock.timers.tick(2 * 60 * 60_000)
+  assert.equal(life.getSnapshot().whales.length, 0, 'one-shot summon while off does not schedule recurring visits')
+
   life.dispose()
 })
 
-test('casual visitor works in React UI (even without Activity Hub): single-row cadence, clean chrome, left/right pet, fast/slow dblclick', async test => {
+test('casual visitor works in React UI (even without Activity Hub): one-shot summon, cadence, clean chrome, left/right pet, fast/slow dblclick', async test => {
   const { container, render, notes, commits, tick } = mountPond(test)
   const selectCadence = (index: number) => act(async () => {
     container.querySelectorAll<HTMLButtonElement>('[data-dsh-whale-casual-visit] [role="tab"]')[index]!.click()
   })
+  const clickSummon = () => act(async () => {
+    container.querySelector<HTMLButtonElement>('[data-dsh-whale-summon]')!.click()
+  })
   const getVisitor = () => container.querySelector<HTMLElement>('[data-whale-kind="visitor"]')
   const getVisitorBtn = () => container.querySelector<HTMLButtonElement>('[data-whale-kind="visitor"] .dwp-btn')
 
-  // Start on Plugins page with no Activity Hub connected: default off in a single SegmentedControl row
+  // Start on Plugins page with no Activity Hub connected: default off, summon button available with zero status bloat
   await render('plugins')
   window.dispatchEvent(new window.Event('pointerdown'))
   assert.equal(container.querySelector('[data-dsh-whale-casual-visit] [role="tablist"]')?.getAttribute('data-value'), 'off')
+  const summonBtn = container.querySelector<HTMLButtonElement>('[data-dsh-whale-summon]')!
+  assert.equal(summonBtn.getAttribute('aria-pressed'), 'false')
 
-  // Selecting short cadence (5-12m) off-conversation stays silent with zero overlay commits even after 12m
+  // Clicking Say hi off-conversation sets aria-pressed without extra feedback text or overlay commits
   const hiddenCommits = commits()
-  await selectCadence(1)
-  assert.equal(container.querySelector('[data-dsh-whale-casual-visit] [role="tablist"]')?.getAttribute('data-value'), 'short')
-  await tick(12 * 60_000 + 50)
-  assert.equal(commits(), hiddenCommits, 'off-conversation due visit causes zero overlay commits')
+  await clickSummon()
+  assert.equal(summonBtn.getAttribute('aria-pressed'), 'true')
+  assert.equal(container.querySelector('[data-dsh-whale-casual-visit]')?.parentElement?.querySelector('.knobs-feedback'), null)
+  assert.equal(commits(), hiddenCommits, 'summoning off-conversation causes zero overlay commits')
   assert.equal(container.querySelector('[data-dsh-whale-post]'), null)
 
-  // Return to conversation (still without Activity Hub!): due visitor surfaces cleanly without peek card or dismiss chrome
+  // Return to conversation (still without Activity Hub and with cadence='off'!): one-shot visitor surfaces cleanly
   await render(null)
+  assert.equal(summonBtn.getAttribute('aria-pressed'), 'false')
   assert.ok(getVisitor())
   assert.equal(getVisitor()?.getAttribute('data-pet-count'), '0')
   assert.equal(getVisitor()?.querySelector('.dwp-badge-idle'), null, 'casual visitor has no urgent !/? badge')
@@ -1156,8 +1175,8 @@ test('casual visitor works in React UI (even without Activity Hub): single-row c
   await tick(700)
   assert.equal(Boolean(getVisitor()), false)
 
-  // 2) Wait for next visit -> slow double-click (260ms gap) on unpetted visitor STILL dives calmly
-  await tick(12 * 60_000 + 50)
+  // 2) Summon again -> slow double-click (260ms gap) on unpetted visitor STILL dives calmly
+  await clickSummon()
   await tick(400)
   assert.ok(getVisitor())
   await clickMouse(getVisitorBtn()!, 1)
@@ -1170,8 +1189,8 @@ test('casual visitor works in React UI (even without Activity Hub): single-row c
   await tick(700)
   assert.equal(Boolean(getVisitor()), false)
 
-  // 3) Next visit -> right-click pets immediately (without dismissing!), left-click pets, then double-click triggers happy exit!
-  await tick(12 * 60_000 + 50)
+  // 3) Summon again -> right-click pets immediately (without dismissing!), left-click pets, then double-click triggers happy exit!
+  await clickSummon()
   await tick(400)
   const notesBeforePet = notes.length
   await rightClick(getVisitor()!)
@@ -1200,9 +1219,11 @@ test('casual visitor works in React UI (even without Activity Hub): single-row c
   await tick(700)
   assert.equal(Boolean(getVisitor()), false)
 
-  // 4) Next visit -> keyboard pets immediately & Escape dives happily
+  // 4) Switch cadence to short (5-12m) -> random timer surfaces a visitor within 12m; keyboard pets & Escape dives happily
+  await selectCadence(1)
   await tick(12 * 60_000 + 50)
   await tick(400)
+  assert.ok(getVisitor())
   await act(async () => { getVisitorBtn()!.click() })
   assert.equal(getVisitor()?.getAttribute('data-pet-count'), '1')
   await act(async () => {

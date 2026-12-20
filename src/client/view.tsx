@@ -1,6 +1,6 @@
 /** `shell.overlay` water surface: ripples, upright micro-badges, breaching whales, peek bubble, drag, and buoy. */
 
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { PanelInfo } from '@deepseek-ai/dsh-client-ui-layout/client'
@@ -21,6 +21,7 @@ import {
   createWhaleLifecycle,
   type PondRipple,
   type RequestWhaleEntity,
+  type VisitorSignal,
   type VisitorWhaleEntity,
   type WhaleEntity,
   type WhaleLifecycleController,
@@ -646,22 +647,41 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, t, onActivate, onRefreshGe
   )
 }
 
-export function PondOverlay({ ctx, bridge, prefsStore, sound, t, usePanelInfo }: PropsLocale<typeof NS>
+export function PondOverlay({ ctx, bridge, prefsStore, sound, visitorSignal, t, usePanelInfo }: PropsLocale<typeof NS>
   & Pick<PropsRuntime<'shell.overlay'>, 'usePanelInfo'>
-  & { readonly ctx: Context; readonly bridge: HubBridge; readonly prefsStore: PreferencesStore; readonly sound: SoundEngine }) {
+  & {
+    readonly ctx: Context
+    readonly bridge: HubBridge
+    readonly prefsStore: PreferencesStore
+    readonly sound: SoundEngine
+    readonly visitorSignal: VisitorSignal
+  }) {
   const { hub } = useSyncExternalStore(bridge.connection.subscribe, bridge.connection.getSnapshot)
   const inConversation = usePanelInfo((state: PanelInfo) => state.activePanelId === null)
-  const casualVisitWhenNoHub = useSyncExternalStore(
-    inConversation && !hub ? prefsStore.subscribe : noSubscription,
-    () => (inConversation && !hub ? prefsStore.getSnapshot().casualVisit !== 'off' : false),
-  )
-  const visible = inConversation && (!!hub || casualVisitWhenNoHub)
-  const prefs = useSyncExternalStore(visible ? prefsStore.subscribe : noSubscription,
-    () => visible ? prefsStore.getSnapshot() : null)
   const lifecycle = useMemo(() => createWhaleLifecycle({
     onSound: cue => sound.play(cue, prefsStore.getSnapshot().soundEnabled),
   }), [sound, prefsStore])
   useEffect(() => () => lifecycle.dispose(), [lifecycle])
+
+  const subscribeNoHubVisitor = useCallback((listener: () => void) => {
+    if (!inConversation || hub) return () => {}
+    const stopPrefs = prefsStore.subscribe(listener)
+    const stopSignal = visitorSignal.subscribe(listener)
+    const stopPond = lifecycle.subscribe(listener)
+    return () => { stopPrefs(); stopSignal(); stopPond() }
+  }, [inConversation, hub, prefsStore, visitorSignal, lifecycle])
+  const visitorActiveWhenNoHub = useSyncExternalStore(
+    subscribeNoHubVisitor,
+    () => {
+      if (!inConversation || hub) return false
+      if (prefsStore.getSnapshot().casualVisit !== 'off' || visitorSignal.isQueued()) return true
+      const state = lifecycle.getSnapshot()
+      return state.whales.length > 0 || state.ripples.length > 0
+    },
+  )
+  const visible = inConversation && (!!hub || visitorActiveWhenNoHub)
+  const prefs = useSyncExternalStore(visible ? prefsStore.subscribe : noSubscription,
+    () => visible ? prefsStore.getSnapshot() : null)
 
   const pond = useSyncExternalStore(visible ? lifecycle.subscribe : noSubscription, () => {
     if (!visible) return null
@@ -729,6 +749,7 @@ export function PondOverlay({ ctx, bridge, prefsStore, sound, t, usePanelInfo }:
       mainSessionId = readMainSession()
       const surfaceReady = visible && !(typeof document !== 'undefined' && document.hidden)
       lifecycle.sync({ feed: hub?.feed.getSnapshot() ?? null, prefs, geom: layout!, currentSessionId, surfaceReady })
+      if (surfaceReady && visitorSignal.consume()) lifecycle.summonVisitor()
     }
     const schedule = () => {
       if (!active || queued) return
@@ -757,6 +778,7 @@ export function PondOverlay({ ctx, bridge, prefsStore, sound, t, usePanelInfo }:
     })
     // While visible the React preference subscription already requests a sync.
     const stopPrefs = visible ? undefined : prefsStore.subscribe(schedule)
+    const stopSummon = visitorSignal.subscribe(schedule)
     const onPointer = (e: PointerEvent) => lifecycle.setPointer({ x: e.clientX, y: e.clientY })
     const onGesture = () => sound.unlock()
     window.addEventListener('resize', updateGeom)
@@ -773,6 +795,7 @@ export function PondOverlay({ ctx, bridge, prefsStore, sound, t, usePanelInfo }:
       stopFeed?.()
       stopSessions?.()
       stopPrefs?.()
+      stopSummon()
       window.removeEventListener('resize', updateGeom)
       window.removeEventListener('pointermove', onPointer)
       window.removeEventListener('pointerdown', onGesture)
@@ -780,7 +803,7 @@ export function PondOverlay({ ctx, bridge, prefsStore, sound, t, usePanelInfo }:
       document.removeEventListener('visibilitychange', schedule)
       ro?.disconnect()
     }
-  }, [ctx, lifecycle, bridge, hub, prefsStore, sound, visible])
+  }, [ctx, lifecycle, bridge, hub, prefsStore, sound, visitorSignal, visible])
 
   if (!prefs || !pond || !geom) return null
   const hasBuoy = pond.queuedCount > 0 || pond.dismissedCount > 0
