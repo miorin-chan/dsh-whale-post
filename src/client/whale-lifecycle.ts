@@ -7,7 +7,7 @@ import {
 } from './pond-layout.js'
 import {
   CASUAL_VISIT_RANGES_MS,
-  type CasualVisitInterval,
+  type ActiveCasualVisitCadence,
   type WhalePreferences,
 } from './preferences.js'
 import type { SoundCue } from './sound.js'
@@ -67,7 +67,7 @@ export interface LifecycleTimings {
   readonly diveDurationMs: number
   readonly refillDelayMs: number
   readonly rippleDurations: Record<RippleKind, number>
-  readonly casualVisitRangesMs: Record<CasualVisitInterval, readonly [number, number]>
+  readonly casualVisitRangesMs: Record<ActiveCasualVisitCadence, readonly [number, number]>
 }
 
 export const DEFAULT_TIMINGS: LifecycleTimings = {
@@ -102,56 +102,9 @@ export interface WhaleLifecycleController {
   canPet(key: string): boolean
   petWhale(key: string): boolean
   dismissVisitor(key: string, options?: { readonly forceUnpetted?: boolean }): void
-  summonVisitor(): void
   dismissWhale(key: string): void
   recallDismissed(): void
   dispose(): void
-}
-
-export interface VisitorSignal {
-  isQueued(): boolean
-  subscribe(listener: () => void): () => void
-  request(): void
-  consume(): boolean
-  clear(): void
-  dispose(): void
-}
-
-export function createVisitorSignal(): VisitorSignal {
-  let queued = false
-  let disposed = false
-  const listeners = new Set<() => void>()
-  const emit = () => { for (const l of [...listeners]) l() }
-  return {
-    isQueued: () => queued,
-    subscribe(listener) {
-      if (disposed) return () => {}
-      listeners.add(listener)
-      return () => { listeners.delete(listener) }
-    },
-    request() {
-      if (disposed || queued) return
-      queued = true
-      emit()
-    },
-    consume() {
-      if (disposed || !queued) return false
-      queued = false
-      emit()
-      return true
-    },
-    clear() {
-      if (disposed || !queued) return
-      queued = false
-      emit()
-    },
-    dispose() {
-      if (disposed) return
-      disposed = true
-      queued = false
-      listeners.clear()
-    },
-  }
 }
 
 interface LiveWhaleBase {
@@ -220,9 +173,8 @@ export function createWhaleLifecycle(options: {
   let pointer: Point | null = null
   let refillTimer: ReturnType<typeof setTimeout> | undefined
   let visitorTimer: ReturnType<typeof setTimeout> | undefined
-  let visitorScheduledInterval: CasualVisitInterval | null = null
+  let visitorScheduledCadence: ActiveCasualVisitCadence | null = null
   let visitorDue = false
-  let visitorSummoned = false
   let lastSync: SyncInput | null = null
   let initialFeedSeen = false
   let disposed = false
@@ -269,7 +221,7 @@ export function createWhaleLifecycle(options: {
   const clearTimer = (w: LiveWhale) => { if (w.timer !== undefined) { clearTimeout(w.timer); w.timer = undefined } }
   const clearVisitorTimer = () => {
     if (visitorTimer !== undefined) { clearTimeout(visitorTimer); visitorTimer = undefined }
-    visitorScheduledInterval = null
+    visitorScheduledCadence = null
   }
   const liveRequestCount = () => [...whales.values()].filter(w => w.kind === 'request' && !isExiting(w.phase)).length
 
@@ -344,13 +296,13 @@ export function createWhaleLifecycle(options: {
   const syncVisitorSchedule = (params: SyncInput): boolean => {
     if (disposed) return false
     const { prefs, geom } = params
+    const cadence = prefs.casualVisit
     const surfaceReady = params.surfaceReady !== false
     const existing = whales.get(VISITOR_WHALE_KEY)
 
-    if (!prefs.casualVisitEnabled) {
+    if (cadence === 'off') {
       clearVisitorTimer()
       visitorDue = false
-      visitorSummoned = false
       if (existing && existing.kind === 'visitor' && !isExiting(existing.phase)) {
         existing.pettedOnExit = false
         beginExit(existing, 'feedback-external', false)
@@ -362,19 +314,17 @@ export function createWhaleLifecycle(options: {
     if (existing) {
       clearVisitorTimer()
       visitorDue = false
-      if (!isExiting(existing.phase)) visitorSummoned = false
       return false
     }
 
-    if (visitorDue || visitorSummoned) {
+    if (visitorDue) {
       const cap = effectiveMaxVisible(prefs.maxVisible, geom)
-      if (!surfaceReady || (!visitorSummoned && liveRequestCount() >= cap)) {
+      if (!surfaceReady || liveRequestCount() >= cap) {
         clearVisitorTimer()
         return false
       }
       clearVisitorTimer()
       visitorDue = false
-      visitorSummoned = false
       const occupied = [...whales.values()].map(w => ({ x: w.slot.x, y: w.slot.y }))
       const slot = allocateWhaleSlot({
         key: VISITOR_WHALE_KEY, zone: prefs.zone, geom, occupied, pointer, recent: recentSpawns, random,
@@ -405,17 +355,17 @@ export function createWhaleLifecycle(options: {
       return true
     }
 
-    if (visitorTimer === undefined || visitorScheduledInterval !== prefs.casualVisitInterval) {
+    if (visitorTimer === undefined || visitorScheduledCadence !== cadence) {
       clearVisitorTimer()
-      visitorScheduledInterval = prefs.casualVisitInterval
-      const [minMs, maxMs] = t.casualVisitRangesMs[prefs.casualVisitInterval]
+      visitorScheduledCadence = cadence
+      const [minMs, maxMs] = t.casualVisitRangesMs[cadence]
       const raw = random()
       const unit = Number.isFinite(raw) ? Math.max(0, Math.min(0.9999999, raw)) : 0.5
       const delay = Math.max(0, Math.round(minMs + unit * Math.max(0, maxMs - minMs)))
       visitorTimer = setTimeout(() => {
         visitorTimer = undefined
-        visitorScheduledInterval = null
-        if (disposed || !lastSync?.prefs.casualVisitEnabled) return
+        visitorScheduledCadence = null
+        if (disposed || !lastSync || lastSync.prefs.casualVisit === 'off') return
         visitorDue = true
         if (syncVisitorSchedule(lastSync)) publish()
       }, delay)
@@ -612,11 +562,6 @@ export function createWhaleLifecycle(options: {
       w.pettedOnExit = happy
       beginExit(w, happy ? 'feedback-petted' : 'feedback-external', true)
       publish()
-    },
-    summonVisitor() {
-      if (disposed) return
-      visitorSummoned = true
-      if (lastSync && syncVisitorSchedule(lastSync)) publish()
     },
     dismissWhale(key) {
       const w = whales.get(key)

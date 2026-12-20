@@ -33,9 +33,7 @@ const stubPrimitives = {
   IconPanelLeftOutlineMedium: noopIcon,
   IconPlayOutlineRegular: noopIcon,
   IconRefreshOutlineRegular: noopIcon,
-  IconSlidersTwoOutlineMedium: noopIcon,
   IconSparkleMedium: noopIcon,
-  IconSparkleRegular: noopIcon,
   IconSpeakerOutlineMedium: noopIcon,
   IconUploadOutlineMedium: noopIcon,
   IconUsersOutlineMedium: noopIcon,
@@ -213,22 +211,19 @@ test('preferences persist, sync across tabs, handle storage failure, and validat
   assert.equal(storage.getItem(plugin.PREF_KEYS.maxVisible), 'unlimited')
   assert.equal(store.set('soundEnabled', false), true)
   assert.equal(storage.getItem(plugin.PREF_KEYS.skin), 'sticker-whale')
-  assert.equal(store.getSnapshot().casualVisitEnabled, false)
-  assert.equal(store.getSnapshot().casualVisitInterval, 'medium')
-  assert.equal(store.set('casualVisitEnabled', true), true)
-  assert.equal(storage.getItem(plugin.PREF_KEYS.casualVisitEnabled), '1')
-  assert.equal(store.set('casualVisitInterval', 'short'), true)
-  assert.equal(storage.getItem(plugin.PREF_KEYS.casualVisitInterval), 'short')
+  assert.equal(store.getSnapshot().casualVisit, 'off')
+  assert.equal(store.set('casualVisit', 'short'), true)
+  assert.equal(storage.getItem(plugin.PREF_KEYS.casualVisit), 'short')
 
-  // Simulate cross-tab update & invalid interval fallback
+  // Simulate cross-tab update & invalid cadence fallback
   storage.setItem(plugin.PREF_KEYS.zone, 'free')
-  storage.setItem(plugin.PREF_KEYS.casualVisitInterval, 'long')
+  storage.setItem(plugin.PREF_KEYS.casualVisit, 'long')
   for (const l of listeners) l({ key: plugin.PREF_KEYS.zone } as StorageEvent)
   assert.equal(store.getSnapshot().zone, 'free')
-  assert.equal(store.getSnapshot().casualVisitInterval, 'long')
-  storage.setItem(plugin.PREF_KEYS.casualVisitInterval, 'invalid-range')
-  for (const l of listeners) l({ key: plugin.PREF_KEYS.casualVisitInterval } as StorageEvent)
-  assert.equal(store.getSnapshot().casualVisitInterval, 'medium')
+  assert.equal(store.getSnapshot().casualVisit, 'long')
+  storage.setItem(plugin.PREF_KEYS.casualVisit, 'invalid-range')
+  for (const l of listeners) l({ key: plugin.PREF_KEYS.casualVisit } as StorageEvent)
+  assert.equal(store.getSnapshot().casualVisit, 'off')
 
   // Reject malformed customImage payload in store.set
   assert.equal(store.set('customImage', { dataUrl: 'javascript:alert(1)', name: 'bad.png' }), false)
@@ -1003,8 +998,8 @@ test('casual visitor lifecycle schedules random visits, enforces click guard, di
   test.mock.timers.tick(2 * 60 * 60_000)
   assert.equal(life.getSnapshot().whales.length, 0)
 
-  // Enabled with default medium interval (12-30m); with random=0.5 waits 21m
-  const mediumPrefs = { ...plugin.DEFAULT_PREFERENCES, casualVisitEnabled: true, casualVisitInterval: 'medium' as const }
+  // Enabled with medium interval (12-30m); with random=0.5 waits 21m
+  const mediumPrefs = { ...plugin.DEFAULT_PREFERENCES, casualVisit: 'medium' as const }
   life.sync({ feed: makeFeed([]), prefs: mediumPrefs, geom: WIDE_GEOM, currentSessionId: undefined, surfaceReady: false })
   test.mock.timers.tick(21 * 60_000)
   // Timer expired while surfaceReady=false: stays quiet and does not spawn off-surface
@@ -1039,9 +1034,9 @@ test('casual visitor lifecycle schedules random visits, enforces click guard, di
   test.mock.timers.tick(700)
   assert.equal(life.getSnapshot().whales.length, 0)
 
-  // After diving, the next timer starts; changing interval to 'short' (5-12m) reschedules promptly (random=0 -> 5m)
+  // After diving, the next timer starts; changing cadence to 'short' (5-12m) reschedules promptly (random=0 -> 5m)
   nextRand = 0
-  const shortPrefs = { ...mediumPrefs, casualVisitInterval: 'short' as const }
+  const shortPrefs = { ...mediumPrefs, casualVisit: 'short' as const }
   life.sync({ feed: makeFeed([]), prefs: shortPrefs, geom: WIDE_GEOM, currentSessionId: undefined, surfaceReady: true })
   test.mock.timers.tick(5 * 60_000 - 10)
   assert.equal(life.getSnapshot().whales.length, 0)
@@ -1091,11 +1086,11 @@ test('casual visitor lifecycle schedules random visits, enforces click guard, di
   assert.equal(life.getSnapshot().whales.length, 0)
 
   // Disabling casual visits while a visitor is floating dives it silently without happy exit
-  life.summonVisitor()
+  test.mock.timers.tick(5 * 60_000 + 20)
   test.mock.timers.tick(400)
   assert.equal(life.petWhale(plugin.VISITOR_WHALE_KEY), true)
   const beforeDisableSounds = sounds.length
-  life.sync({ feed: makeFeed([]), prefs: { ...shortPrefs, casualVisitEnabled: false }, geom: WIDE_GEOM, currentSessionId: undefined, surfaceReady: true })
+  life.sync({ feed: makeFeed([]), prefs: { ...shortPrefs, casualVisit: 'off' }, geom: WIDE_GEOM, currentSessionId: undefined, surfaceReady: true })
   visitor = life.getSnapshot().whales.find(w => w.kind === 'visitor')
   assert.equal(visitor?.phase, 'feedback-external')
   assert.equal(visitor?.pettedOnExit, false)
@@ -1107,34 +1102,34 @@ test('casual visitor lifecycle schedules random visits, enforces click guard, di
   life.dispose()
 })
 
-test('casual visitor works in React UI (even without Activity Hub): settings, summon, left/right pet, fast/slow dblclick', async test => {
+test('casual visitor works in React UI (even without Activity Hub): single-row cadence, clean chrome, left/right pet, fast/slow dblclick', async test => {
   const { container, render, notes, commits, tick } = mountPond(test)
-  // Start on Plugins page with no Activity Hub connected
-  await render('plugins')
-  window.dispatchEvent(new window.Event('pointerdown'))
-  assert.equal(container.querySelector('[data-dsh-whale-casual-visit] [role="switch"]')?.getAttribute('aria-checked'), 'false')
-  assert.equal(container.querySelector('[data-dsh-whale-casual-interval]'), null)
-
-  // Turning on Occasional visits reveals interval segmented control and Say hi button without rendering pond off-conversation
-  const hiddenCommits = commits()
-  await act(async () => {
-    container.querySelector<HTMLButtonElement>('[data-dsh-whale-casual-visit] [role="switch"]')!.click()
+  const selectCadence = (index: number) => act(async () => {
+    container.querySelectorAll<HTMLButtonElement>('[data-dsh-whale-casual-visit] [role="tab"]')[index]!.click()
   })
-  assert.ok(container.querySelector('[data-dsh-whale-casual-interval] [data-value="medium"]'))
-  const summonBtn = container.querySelector<HTMLButtonElement>('[data-dsh-whale-casual-visit] .dwp-inline-controls button:not([role="switch"])')!
-  assert.ok(summonBtn)
-  await act(async () => { summonBtn.click() })
-  assert.ok(container.querySelector('[data-dsh-whale-casual-visit]')?.parentElement?.querySelector('.knobs-feedback'))
-  assert.equal(commits(), hiddenCommits, 'summoning from settings causes zero off-conversation overlay commits')
-  assert.equal(container.querySelector('[data-dsh-whale-post]'), null)
-
-  // Return to conversation (still without Activity Hub!): summoned visitor surfaces immediately
-  await render(null)
   const getVisitor = () => container.querySelector<HTMLElement>('[data-whale-kind="visitor"]')
   const getVisitorBtn = () => container.querySelector<HTMLButtonElement>('[data-whale-kind="visitor"] .dwp-btn')
+
+  // Start on Plugins page with no Activity Hub connected: default off in a single SegmentedControl row
+  await render('plugins')
+  window.dispatchEvent(new window.Event('pointerdown'))
+  assert.equal(container.querySelector('[data-dsh-whale-casual-visit] [role="tablist"]')?.getAttribute('data-value'), 'off')
+
+  // Selecting short cadence (5-12m) off-conversation stays silent with zero overlay commits even after 12m
+  const hiddenCommits = commits()
+  await selectCadence(1)
+  assert.equal(container.querySelector('[data-dsh-whale-casual-visit] [role="tablist"]')?.getAttribute('data-value'), 'short')
+  await tick(12 * 60_000 + 50)
+  assert.equal(commits(), hiddenCommits, 'off-conversation due visit causes zero overlay commits')
+  assert.equal(container.querySelector('[data-dsh-whale-post]'), null)
+
+  // Return to conversation (still without Activity Hub!): due visitor surfaces cleanly without peek card or dismiss chrome
+  await render(null)
   assert.ok(getVisitor())
   assert.equal(getVisitor()?.getAttribute('data-pet-count'), '0')
   assert.equal(getVisitor()?.querySelector('.dwp-badge-idle'), null, 'casual visitor has no urgent !/? badge')
+  assert.equal(getVisitor()?.querySelector('.dwp-peek'), null, 'casual visitor has no verbose hover status card')
+  assert.equal(getVisitor()?.querySelector('.dwp-dismiss'), null, 'casual visitor has no corner close button')
   assert.equal(notes.at(-1), 480, 'emerge cue plays')
   await tick(400)
 
@@ -1159,13 +1154,12 @@ test('casual visitor works in React UI (even without Activity Hub): settings, su
   await tick(150)
   assert.deepEqual(notes.slice(notesBeforeFastDbl), [680], 'fast double-click on unpetted visitor plays calm dive only')
   await tick(700)
-  assert.equal(getVisitor(), null)
+  assert.equal(Boolean(getVisitor()), false)
 
-  // 2) Summon again -> slow double-click (260ms gap) on unpetted visitor STILL dives calmly
-  await act(async () => {
-    container.querySelector<HTMLButtonElement>('[data-dsh-whale-casual-visit] .dwp-inline-controls button:not([role="switch"])')!.click()
-  })
+  // 2) Wait for next visit -> slow double-click (260ms gap) on unpetted visitor STILL dives calmly
+  await tick(12 * 60_000 + 50)
   await tick(400)
+  assert.ok(getVisitor())
   await clickMouse(getVisitorBtn()!, 1)
   await tick(260)
   await clickMouse(getVisitorBtn()!, 2)
@@ -1174,12 +1168,10 @@ test('casual visitor works in React UI (even without Activity Hub): settings, su
   assert.equal(getVisitor()?.getAttribute('data-petted-exit'), null)
   await tick(150)
   await tick(700)
-  assert.equal(getVisitor(), null)
+  assert.equal(Boolean(getVisitor()), false)
 
-  // 3) Summon again -> right-click pets immediately (without dismissing!), then double-click triggers happy exit!
-  await act(async () => {
-    container.querySelector<HTMLButtonElement>('[data-dsh-whale-casual-visit] .dwp-inline-controls button:not([role="switch"])')!.click()
-  })
+  // 3) Next visit -> right-click pets immediately (without dismissing!), left-click pets, then double-click triggers happy exit!
+  await tick(12 * 60_000 + 50)
   await tick(400)
   const notesBeforePet = notes.length
   await rightClick(getVisitor()!)
@@ -1187,7 +1179,6 @@ test('casual visitor works in React UI (even without Activity Hub): settings, su
   assert.equal(getVisitor()?.getAttribute('data-pet-count'), '1')
   assert.equal(getVisitor()?.getAttribute('data-petted'), 'true')
   assert.deepEqual(notes.slice(notesBeforePet), [560, 740], 'right-click pet plays 2-note pet cue immediately')
-  assert.ok(getVisitor()?.querySelector('.dwp-peek-title')?.textContent?.includes('Loved'))
 
   // Also test left-click pet (single click + 220ms confirm)
   await clickMouse(getVisitorBtn()!, 1)
@@ -1209,14 +1200,10 @@ test('casual visitor works in React UI (even without Activity Hub): settings, su
   await tick(700)
   assert.equal(Boolean(getVisitor()), false)
 
-  // 4) Switch interval to short (5-12m) in settings -> random timer surfaces a visitor within 12m; keyboard pets & Escape dives happily
-  const shortTab = container.querySelectorAll<HTMLButtonElement>('[data-dsh-whale-casual-interval] [role="tab"]')[0]!
-  await act(async () => { shortTab.click() })
-  assert.equal(container.querySelector('[data-dsh-whale-casual-interval] [role="tablist"]')?.getAttribute('data-value'), 'short')
+  // 4) Next visit -> keyboard pets immediately & Escape dives happily
   await tick(12 * 60_000 + 50)
-  assert.equal(Boolean(getVisitor()), true, 'random short-interval timer surfaces a visitor within 12 minutes')
   await tick(400)
-  await act(async () => { getVisitorBtn()!.click() }) // keyboard/programmatic click (clientX=0, clientY=0) pets immediately
+  await act(async () => { getVisitorBtn()!.click() })
   assert.equal(getVisitor()?.getAttribute('data-pet-count'), '1')
   await act(async () => {
     getVisitorBtn()!.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
@@ -1232,11 +1219,9 @@ test('casual visitor coexists with Activity Hub request whales and cleans up cle
   await render(null)
   await connect()
   await act(async () => {
-    container.querySelector<HTMLButtonElement>('[data-dsh-whale-casual-visit] [role="switch"]')!.click()
+    container.querySelectorAll<HTMLButtonElement>('[data-dsh-whale-casual-visit] [role="tab"]')[1]!.click()
   })
-  await act(async () => {
-    container.querySelector<HTMLButtonElement>('[data-dsh-whale-casual-visit] .dwp-inline-controls button:not([role="switch"])')!.click()
-  })
+  await tick(12 * 60_000 + 50)
   await tick(400)
   const reqEl = container.querySelector<HTMLElement>('[data-whale-kind="request"]')!
   const visEl = container.querySelector<HTMLElement>('[data-whale-kind="visitor"]')!
@@ -1249,11 +1234,10 @@ test('casual visitor coexists with Activity Hub request whales and cleans up cle
   assert.equal(visEl.getAttribute('data-phase'), 'floating', 'right-click pets visitor whale')
   assert.equal(visEl.getAttribute('data-pet-count'), '1')
 
-  // Turning off Occasional visits hides interval control and silently dives the visitor
+  // Switching back to 'off' silently dives the visitor
   await act(async () => {
-    container.querySelector<HTMLButtonElement>('[data-dsh-whale-casual-visit] [role="switch"]')!.click()
+    container.querySelectorAll<HTMLButtonElement>('[data-dsh-whale-casual-visit] [role="tab"]')[0]!.click()
   })
-  assert.equal(container.querySelector('[data-dsh-whale-casual-interval]'), null)
   assert.equal(container.querySelector('[data-whale-kind="visitor"]')?.getAttribute('data-phase'), 'feedback-external')
   await tick(150)
   await tick(700)

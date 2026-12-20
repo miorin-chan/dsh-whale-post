@@ -3,10 +3,11 @@
 export type WhaleSkin = 'sticker-whale' | 'whale-girl' | 'custom'
 export type WaterZone = 'margin' | 'free' | 'dock'
 export type MaxVisibleCount = 2 | 4 | 6 | 8 | 'unlimited'
-export type CasualVisitInterval = 'short' | 'medium' | 'long'
+export type CasualVisitCadence = 'off' | 'short' | 'medium' | 'long'
+export type ActiveCasualVisitCadence = Exclude<CasualVisitCadence, 'off'>
 export interface CustomImageAsset { readonly dataUrl: string; readonly name: string }
 
-export const CASUAL_VISIT_RANGES_MS: Record<CasualVisitInterval, readonly [number, number]> = {
+export const CASUAL_VISIT_RANGES_MS: Record<ActiveCasualVisitCadence, readonly [number, number]> = {
   short: [5 * 60_000, 12 * 60_000],
   medium: [12 * 60_000, 30 * 60_000],
   long: [30 * 60_000, 60 * 60_000],
@@ -20,8 +21,7 @@ export interface WhalePreferences {
   readonly soundEnabled: boolean
   readonly onlyOtherSessions: boolean
   readonly suppressAutoExpand: boolean
-  readonly casualVisitEnabled: boolean
-  readonly casualVisitInterval: CasualVisitInterval
+  readonly casualVisit: CasualVisitCadence
 }
 
 export type PreferenceKey = keyof WhalePreferences
@@ -36,8 +36,7 @@ export const PREF_KEYS: Record<PreferenceKey, string> = {
   soundEnabled: 'dsh.whale-post.sound-enabled.v1',
   onlyOtherSessions: 'dsh.whale-post.only-other-sessions.v1',
   suppressAutoExpand: 'dsh.whale-post.suppress-auto-expand.v1',
-  casualVisitEnabled: 'dsh.whale-post.casual-visit-enabled.v1',
-  casualVisitInterval: 'dsh.whale-post.casual-visit-interval.v1',
+  casualVisit: 'dsh.whale-post.casual-visit.v1',
 }
 
 export const DEFAULT_PREFERENCES: WhalePreferences = {
@@ -48,8 +47,7 @@ export const DEFAULT_PREFERENCES: WhalePreferences = {
   soundEnabled: true,
   onlyOtherSessions: false,
   suppressAutoExpand: true,
-  casualVisitEnabled: false,
-  casualVisitInterval: 'medium',
+  casualVisit: 'off',
 }
 
 const MIME_BY_EXT: Record<string, string> = {
@@ -153,7 +151,7 @@ function readAll(storage: Storage | null): WhalePreferences {
   const skin = get(PREF_KEYS.skin)
   const zone = get(PREF_KEYS.zone)
   const maxRaw = get(PREF_KEYS.maxVisible)
-  const visitIntervalRaw = get(PREF_KEYS.casualVisitInterval)
+  const casualVisitRaw = get(PREF_KEYS.casualVisit)
   let customImage: CustomImageAsset | null = null
   const imgRaw = get(PREF_KEYS.customImage)
   if (imgRaw) try { const parsed: unknown = JSON.parse(imgRaw); if (isValidCustomImageAsset(parsed)) customImage = parsed } catch {}
@@ -165,10 +163,9 @@ function readAll(storage: Storage | null): WhalePreferences {
     soundEnabled: bool(PREF_KEYS.soundEnabled, DEFAULT_PREFERENCES.soundEnabled),
     onlyOtherSessions: bool(PREF_KEYS.onlyOtherSessions, DEFAULT_PREFERENCES.onlyOtherSessions),
     suppressAutoExpand: bool(PREF_KEYS.suppressAutoExpand, DEFAULT_PREFERENCES.suppressAutoExpand),
-    casualVisitEnabled: bool(PREF_KEYS.casualVisitEnabled, DEFAULT_PREFERENCES.casualVisitEnabled),
-    casualVisitInterval: visitIntervalRaw === 'short' || visitIntervalRaw === 'medium' || visitIntervalRaw === 'long'
-      ? visitIntervalRaw
-      : DEFAULT_PREFERENCES.casualVisitInterval,
+    casualVisit: casualVisitRaw === 'short' || casualVisitRaw === 'medium' || casualVisitRaw === 'long' || casualVisitRaw === 'off'
+      ? casualVisitRaw
+      : DEFAULT_PREFERENCES.casualVisit,
   }
 }
 

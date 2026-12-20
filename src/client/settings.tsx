@@ -5,21 +5,19 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
 import {
   Button, IconClockOutlineMedium, IconEyeOutlineMedium, IconLayersOutlineMedium, IconPanelLeftOutlineMedium,
-  IconPlayOutlineRegular, IconRefreshOutlineRegular, IconSlidersTwoOutlineMedium, IconSparkleMedium,
-  IconSparkleRegular, IconSpeakerOutlineMedium, IconUploadOutlineMedium, IconUsersOutlineMedium,
-  SegmentedControl, StateDot, Switch,
+  IconPlayOutlineRegular, IconRefreshOutlineRegular, IconSparkleMedium, IconSpeakerOutlineMedium,
+  IconUploadOutlineMedium, IconUsersOutlineMedium, SegmentedControl, StateDot, Switch,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import { KnobRow, KnobsPanel } from '@miorin/dsh-plugin-knobs-ui'
 import type { HubBridge } from './hub-client.js'
 import { NS, type LabelKey } from './locale.js'
 import {
-  prepareCustomImage, type CasualVisitInterval, type CustomImageError, type MaxVisibleCount, type PreferenceKey,
+  prepareCustomImage, type CasualVisitCadence, type CustomImageError, type MaxVisibleCount, type PreferenceKey,
   type PreferencesStore, type WaterZone, type WhaleSkin,
 } from './preferences.js'
 import type { SoundEngine } from './sound.js'
 import { SETTINGS_EXTRA_STYLES } from './styles.js'
-import type { VisitorSignal } from './whale-lifecycle.js'
 
 const CONFIG_SLOT = 'plugins.bundle.config'
 const PACKAGE_NAME = `@miorin/${NS}`
@@ -35,15 +33,11 @@ const SIMPLE_SWITCHES = [
   { key: 'suppressAutoExpand', hint: 'suppressAutoExpandHint', Icon: IconPanelLeftOutlineMedium, marker: 'quiet-sidebar' },
 ] as const
 
-export function WhaleSettings({ t, bridge, store, sound, visitorSignal }: PropsLocale<typeof NS> & {
-  readonly bridge: HubBridge
-  readonly store: PreferencesStore
-  readonly sound: SoundEngine
-  readonly visitorSignal: VisitorSignal
+export function WhaleSettings({ t, bridge, store, sound }: PropsLocale<typeof NS> & {
+  readonly bridge: HubBridge; readonly store: PreferencesStore; readonly sound: SoundEngine
 }) {
   const { status: hubStatus } = useSyncExternalStore(bridge.connection.subscribe, bridge.connection.getSnapshot)
   const prefs = useSyncExternalStore(store.subscribe, store.getSnapshot)
-  const summonQueued = useSyncExternalStore(visitorSignal.subscribe, visitorSignal.isQueued)
   const [failedKey, setFailedKey] = useState<PreferenceKey | null>(null)
   const [imageError, setImageError] = useState<CustomImageError | null>(null)
   const pickerRef = useRef<HTMLInputElement>(null)
@@ -217,80 +211,30 @@ export function WhaleSettings({ t, bridge, store, sound, visitorSignal }: PropsL
         data-dsh-whale-casual-visit=""
         icon={<IconClockOutlineMedium size={16} />}
         title={t('casualVisit')}
-        onTitleClick={() => {
-          const next = !prefs.casualVisitEnabled
-          if (!next) visitorSignal.clear()
-          save('casualVisitEnabled', next)
-        }}
         description={t('casualVisitHint')}
-        descriptionId={`${id}-casual-visit`}
-        feedback={failedKey === 'casualVisitEnabled'
-          ? { text: t('saveFailed'), tone: 'alert' }
-          : prefs.casualVisitEnabled && summonQueued
-            ? { id: `${id}-casual-queued`, text: t('casualVisitSummonQueued'), tone: 'status' }
-            : undefined}
+        wrap="wide"
+        feedback={failedKey === 'casualVisit' ? { text: t('saveFailed'), tone: 'alert' } : undefined}
         control={
-          <div className="dwp-inline-controls">
-            {prefs.casualVisitEnabled && (
-              <Button
-                variant="outline"
-                size="sm"
-                icon={<IconSparkleRegular size={13} />}
-                onClick={() => visitorSignal.request()}
-              >
-                {t('casualVisitSummon')}
-              </Button>
-            )}
-            <Switch
-              label={`${heading} · ${t('casualVisit')}`}
-              checked={prefs.casualVisitEnabled}
-              onChange={(next) => {
-                if (!next) visitorSignal.clear()
-                save('casualVisitEnabled', next)
-              }}
-              describedBy={`${id}-casual-visit`}
-            />
-          </div>
+          <SegmentedControl<CasualVisitCadence>
+            id={`${id}-casual-visit`}
+            label={`${heading} · ${t('casualVisit')}`}
+            value={prefs.casualVisit}
+            onChange={next => save('casualVisit', next)}
+            options={[
+              { value: 'off', label: t('casualVisitOff') },
+              { value: 'short', label: t('casualVisitShort') },
+              { value: 'medium', label: t('casualVisitMedium') },
+              { value: 'long', label: t('casualVisitLong') },
+            ]}
+          />
         }
       />
-
-      {prefs.casualVisitEnabled && (
-        <KnobRow
-          data-dsh-whale-casual-interval=""
-          icon={<IconSlidersTwoOutlineMedium size={16} />}
-          title={t('casualVisitInterval')}
-          description={t('casualVisitIntervalHint')}
-          wrap="wide"
-          feedback={failedKey === 'casualVisitInterval' ? { text: t('saveFailed'), tone: 'alert' } : undefined}
-          control={
-            <SegmentedControl<CasualVisitInterval>
-              id={`${id}-casual-interval`}
-              label={`${heading} · ${t('casualVisitInterval')}`}
-              value={prefs.casualVisitInterval}
-              onChange={next => save('casualVisitInterval', next)}
-              options={[
-                { value: 'short', label: t('casualVisitShort') },
-                { value: 'medium', label: t('casualVisitMedium') },
-                { value: 'long', label: t('casualVisitLong') },
-              ]}
-            />
-          }
-        />
-      )}
     </KnobsPanel>
   )
 }
 
-export function registerSettings(
-  ctx: Context,
-  bridge: HubBridge,
-  store: PreferencesStore,
-  sound: SoundEngine,
-  visitorSignal: VisitorSignal,
-): void {
+export function registerSettings(ctx: Context, bridge: HubBridge, store: PreferencesStore, sound: SoundEngine): void {
   ctx.effect(() => ctx.slots.inject(CONFIG_SLOT, () => ctx.slots.register({
     name: CONFIG_SLOT, key: PACKAGE_NAME, locale: NS,
-  }, ({ view, t }) => (view === 'page'
-    ? <WhaleSettings t={t} bridge={bridge} store={store} sound={sound} visitorSignal={visitorSignal} />
-    : null))), `${NS}: settings`)
+  }, ({ view, t }) => (view === 'page' ? <WhaleSettings t={t} bridge={bridge} store={store} sound={sound} /> : null))), `${NS}: settings`)
 }

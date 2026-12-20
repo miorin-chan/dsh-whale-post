@@ -216,9 +216,6 @@ body[data-ds-dark-theme] .dwp-layer {
 .dwp-peek-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .dwp-peek-kind { flex: 0 0 auto; font-size: 11px; line-height: 16px; font-weight: 600; padding: 0 6px; border-radius: 999px; background: rgba(217, 136, 43, 0.14); color: #c77718; }
 .dwp-peek-kind[data-tone="brand"] { background: color-mix(in srgb, var(--dwp-brand) 12%, transparent); color: var(--dwp-brand); }
-.dwp-peek-kind[data-tone="visitor"] { background: color-mix(in srgb, var(--dwp-water) 14%, transparent); color: color-mix(in srgb, var(--dwp-brand) 78%, #0284c7); }
-.dwp-peek-kind[data-tone="happy"] { background: rgba(251, 113, 133, 0.14); color: #e11d48; }
-body[data-ds-dark-theme] .dwp-layer .dwp-peek-kind[data-tone="happy"] { background: rgba(251, 113, 133, 0.22); color: #fda4af; }
 .dwp-peek-title { flex: 1 1 auto; min-width: 0; font-size: 12.5px; line-height: 17px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dwp-peek-sub { margin-top: 2px; font-size: 11.5px; line-height: 16px; color: var(--dwp-sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
