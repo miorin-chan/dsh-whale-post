@@ -120,6 +120,9 @@ and use `tools/dsh-command-test/` to exercise the native menu alongside other co
   narrow layouts, and keyboard interaction.
 - After a DSH upgrade, run the tests and verify the behavior in the running UI.
   Record what to verify.
+- Feature screenshots are defined in `scripts/shots.mts` and captured
+  with [`@miorin/dsh-plugin-shots`](https://github.com/miorin-chan/dsh-plugin-shots) (`npx @miorin/dsh-plugin-shots`,
+  or `--write` to update `docs/assets/screenshots/` in place).
 
 ## Markdown
 
