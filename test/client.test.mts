@@ -793,3 +793,176 @@ test('hidden backlog, FIFO cap, dismissal, keyboard focus and stale clicks survi
   await act(async () => { publish(rows[0], makeRow('b', { receipt: 'error', interactive: false }), rows[2]) })
   assert.ok(container.querySelector('[data-whale-key="approvals:b"][data-phase="feedback-reject"]'))
 })
+
+test('spawning distributes sequential padded keys across both margins, avoids recent spots, and respects live anchors', () => {
+  // Deterministic Mulberry32 PRNG for reproducible spread assertions.
+  let seed = 0x51a7f3c9
+  const rng = () => {
+    seed = (seed + 0x6d2b79f5) | 0
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 0x100000000
+  }
+
+  // Regression: hashUnit itself avalanches across sequential zero-padded approval keys
+  const buckets = new Set<number>()
+  for (let i = 1; i <= 20; i++) {
+    const u = plugin.hashUnit(`dsh-approval-inbox.approval:${String(i).padStart(16, '0')}`)
+    assert.ok(u >= 0 && u < 1)
+    buckets.add(Math.floor(u * 4))
+  }
+  assert.ok(buckets.size >= 3, `hashUnit should spread across buckets (got ${buckets.size})`)
+
+  // Sequential single approvals should spread across both left and right margins and avoid repeating the last spot
+  const life = plugin.createWhaleLifecycle({ random: rng })
+  const seen: { x: number; y: number }[] = []
+  for (let i = 1; i <= 16; i++) {
+    const id = String(i).padStart(16, '0')
+    const row = makeRow(id, {}, 'dsh-approval-inbox.approval')
+    life.sync({ feed: makeFeed([row]), prefs: { ...plugin.DEFAULT_PREFERENCES, zone: 'margin' }, geom: WIDE_GEOM, currentSessionId: undefined })
+    const w = life.getSnapshot().whales.find(e => e.key === row.key)!
+    assert.ok(w)
+    if (seen.length > 0) {
+      const prev = seen[seen.length - 1]
+      assert.ok(Math.hypot(w.slot.x - prev.x, w.slot.y - prev.y) >= plugin.RECENT_AVOID_RADIUS * 0.9,
+        `consecutive spawns should not repeat the same spot`)
+    }
+    seen.push({ x: w.slot.x, y: w.slot.y })
+    life.sync({ feed: makeFeed([]), prefs: { ...plugin.DEFAULT_PREFERENCES, zone: 'margin' }, geom: WIDE_GEOM, currentSessionId: undefined })
+  }
+  const midX = (WIDE_GEOM.safeLeft + WIDE_GEOM.safeRight) / 2
+  assert.ok(seen.some(p => p.x < midX), 'margin spawns should reach left gutter')
+  assert.ok(seen.some(p => p.x > midX), 'margin spawns should reach right gutter')
+  life.dispose()
+
+  // Simultaneous spawns + user-moved anchor keep clear spacing from every anchor in the pond
+  const anchors: { x: number; y: number }[] = [{ x: 400, y: 360 }]
+  for (let i = 0; i < 5; i++) {
+    const s = plugin.allocateWhaleSlot({ key: `sim:${i}`, zone: 'margin', geom: WIDE_GEOM, occupied: anchors, pointer: null, random: rng })
+    for (const a of anchors) {
+      assert.ok(Math.hypot(s.x - a.x, s.y - a.y) >= plugin.MIN_WHALE_SPACING,
+        `new whale (${s.x},${s.y}) stays clear of anchor (${a.x},${a.y})`)
+    }
+    anchors.push({ x: s.x, y: s.y })
+  }
+})
+
+test('wide bottom composer leaves open side wings, observable boxes skip display:contents, and rightbar overhang trims safeRight', () => {
+  const dom = new JSDOM(
+    '<!doctype html><html><body>'
+    + '<div id="main-panel"><div data-slot="main"><div id="main-inner"></div></div></div>'
+    + '<div id="rightbar-col"><div data-slot="rightbar"><div id="rb-inner"></div></div></div>'
+    + '<div data-composer-seat=""><div data-slot="conversation.composer"><div id="wrap1"><div id="wrap2"><div id="wrap3"><div id="comp-card"></div></div></div></div></div></div>'
+    + '</body></html>',
+  )
+  Object.defineProperty(dom.window, 'innerWidth', { value: 1440 })
+  Object.defineProperty(dom.window, 'innerHeight', { value: 900 })
+  const zero = () => ({ left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 })
+  for (const sel of ['[data-slot="main"]', '[data-slot="rightbar"]', '[data-slot="conversation.composer"]', '#wrap1', '#wrap2', '#wrap3']) {
+    dom.window.document.querySelector(sel)!.getBoundingClientRect = zero as never
+  }
+  dom.window.document.getElementById('main-panel')!.getBoundingClientRect = () => ({ left: 280, top: 0, right: 1440, bottom: 900, width: 1160, height: 900 }) as never
+  dom.window.document.getElementById('main-inner')!.getBoundingClientRect = () => ({ left: 280, top: 0, right: 1440, bottom: 900, width: 1160, height: 900 }) as never
+  dom.window.document.getElementById('rightbar-col')!.getBoundingClientRect = zero as never
+  dom.window.document.getElementById('rb-inner')!.getBoundingClientRect = zero as never
+  dom.window.document.getElementById('comp-card')!.getBoundingClientRect = () => ({ left: 480, top: 750, right: 1240, bottom: 886, width: 760, height: 136 }) as never
+
+  const wide = plugin.measurePondGeometry(dom.window.document)
+  assert.ok(wide.safeBottom > 750, 'wide bottom composer leaves open side wings down to bottom edge')
+  assert.ok(wide.obstacle && wide.obstacle.left <= 460 && wide.obstacle.right >= 1260 && wide.obstacle.top <= 730)
+  // Empty bottom-right wing beside the composer is allowed; directly over the composer is disallowed.
+  assert.equal(plugin.isAllowedRestPoint({ x: 1350, y: 810 }, wide), true)
+  assert.equal(plugin.isAllowedRestPoint({ x: 860, y: 810 }, wide), false)
+
+  // collectObservableLayoutBoxes watches real layout boxes rather than 0x0 display:contents wrappers
+  const boxes = plugin.collectObservableLayoutBoxes(dom.window.document)
+  assert.ok(boxes.includes(dom.window.document.getElementById('main-panel')!))
+  assert.ok(boxes.includes(dom.window.document.getElementById('comp-card')!))
+  assert.ok(!boxes.includes(dom.window.document.querySelector('[data-slot="conversation.composer"]')!))
+
+  // Overhanging rightbar trims safeRight even when main stretches across full width
+  dom.window.document.getElementById('rb-inner')!.getBoundingClientRect = () => ({ left: 1020, top: 0, right: 1440, bottom: 900, width: 420, height: 900 }) as never
+  const withRb = plugin.measurePondGeometry(dom.window.document)
+  assert.ok(withRb.safeRight <= 1020 - 14 - plugin.WHALE_HALF_W)
+  dom.window.close()
+})
+
+test('drag spans full viewport and releasing in a disallowed zone swims back organically into safe water', () => {
+  const geom: PondGeometry = {
+    width: 1440, height: 900,
+    safeLeft: 334, safeRight: 1386, safeTop: 94, safeBottom: 838,
+    contentLeft: 498, contentRight: 1222, narrow: false,
+    obstacle: { left: 460, top: 720, right: 1260, bottom: 900 },
+  }
+
+  // Full viewport drag bounds reach over the sidebar, header, and composer
+  const bounds = plugin.dragBounds(geom)
+  assert.ok(bounds.left < 60 && bounds.top < 60 && bounds.right > 1380 && bounds.bottom > 840)
+
+  // Dragging onto the left sidebar works freely without hitting safeLeft as a wall
+  const drag = plugin.createDragMotion({ x: 420, y: 420 }, { x: 110, y: 420 }, 0)
+  let t = 0
+  for (let i = 0; i < 20; i++) {
+    t += 16.67
+    plugin.updateDragTarget(drag, { x: 110, y: 420 }, geom, t)
+    plugin.stepWhaleMotion(drag, t, geom, [])
+  }
+  assert.ok(drag.x < 140, `whale follows drag freely into sidebar (got x=${drag.x.toFixed(1)})`)
+
+  // Releasing while paused over the sidebar transitions into curved swim-back facing right
+  t += 90
+  plugin.releaseDragMotion(drag, geom, [], t)
+  assert.equal(drag.phase, 'swimming')
+  assert.equal(drag.facing, 'right')
+
+  let maxSway = 0
+  let wakes = 0
+  let settled: { x: number; y: number } | undefined
+  for (let i = 0; i < 160; i++) {
+    t += 16.67
+    const res = plugin.stepWhaleMotion(drag, t, geom, [])
+    if (res.emitWake) wakes++
+    maxSway = Math.max(maxSway, Math.abs(drag.y - 420))
+    if (res.done) { settled = res.finalPoint; break }
+  }
+  assert.ok(settled, 'swim-back finishes in finite time')
+  assert.ok(maxSway > 3, `swim-back follows a curved arc instead of a rigid straight line (sway=${maxSway.toFixed(1)})`)
+  assert.ok(wakes >= 3, `swim-back leaves trailing wake ripples (got ${wakes})`)
+  assert.equal(plugin.isAllowedRestPoint(settled, geom), true, 'final landing spot is inside allowed water')
+
+  // Flicking into the sidebar coasts briefly then smoothly turns around and swims home
+  const flick = plugin.createDragMotion({ x: 450, y: 420 }, { x: 300, y: 420 }, 0)
+  flick.x = 300; flick.y = 420; flick.vx = -640; flick.pvx = -720; flick.lastInputTs = 90
+  plugin.releaseDragMotion(flick, geom, [], 100)
+  assert.equal(flick.phase, 'coasting')
+  let sawSwim = false
+  let flickDone: { x: number; y: number } | undefined
+  t = 100
+  for (let i = 0; i < 180; i++) {
+    t += 16.67
+    const res = plugin.stepWhaleMotion(flick, t, geom, [])
+    if (flick.phase === 'swimming') sawSwim = true
+    if (res.done) { flickDone = res.finalPoint; break }
+  }
+  assert.equal(sawSwim, true, 'flick into disallowed area transitions from coasting into swim-back')
+  assert.ok(flickDone && plugin.isAllowedRestPoint(flickDone, geom))
+
+  // Dropping directly on the composer obstacle or on top of a sibling swims to a clear spot
+  const onComp = plugin.findReturnTarget({ x: 860, y: 800 }, geom, [])
+  assert.equal(plugin.isAllowedRestPoint(onComp, geom), true)
+
+  const sibling = [{ x: 520, y: 360 }]
+  assert.equal(plugin.isAllowedRestPoint({ x: 525, y: 365 }, geom, sibling), false)
+  const beside = plugin.findReturnTarget({ x: 525, y: 365 }, geom, sibling)
+  assert.equal(plugin.isAllowedRestPoint(beside, geom, sibling), true)
+})
+
+test('overlay CSS guards hover transforms against dragging/coasting/swimming and marks whales no-drag', async test => {
+  const { container, render, connect } = mountPond(test, [makeRow('css-1')])
+  await render(null)
+  await connect()
+  const css = container.querySelector('style')?.textContent ?? ''
+  assert.match(css, /-webkit-app-region:\s*no-drag/)
+  assert.match(css, /:not\(\[data-dragging="true"\]\):not\(\[data-coasting="true"\]\):not\(\[data-swimming="true"\]\)\s+\.dwp-btn:hover\s+\.dwp-body/)
+  assert.match(css, /\.dwp-whale\[data-swimming="true"\]\s+\.dwp-body/)
+})

@@ -8,7 +8,11 @@ import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots
 import { IconCloseOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ActivityItem, HubBridge } from './hub-client.js'
 import type { NS } from './locale.js'
-import { buoyPosition, measurePondGeometry, type PondGeometry } from './pond-layout.js'
+import {
+  buoyPosition, collectObservableLayoutBoxes, dragBounds, findReturnTarget,
+  isAllowedRestPoint, measurePondGeometry, sameGeometry,
+  type Point, type PondGeometry,
+} from './pond-layout.js'
 import type { PreferencesStore, WhalePreferences } from './preferences.js'
 import type { SoundEngine } from './sound.js'
 import { STICKER_WHALE_SPRITE, WHALE_GIRL_SPRITE } from './sprites.js'
@@ -20,9 +24,21 @@ import {
   type WhaleLifecycleController,
   type WhalePhase,
 } from './whale-lifecycle.js'
+import {
+  createDragMotion, releaseDragMotion, startSwimBack, stepWhaleMotion, updateDragTarget,
+  type MotionPhase, type WhaleMotionState,
+} from './whale-motion.js'
 
 const noSubscription = () => () => {}
 const DRAG_THRESHOLD_PX = 6
+const raf = (fn: FrameRequestCallback): number =>
+  typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function'
+    ? window.requestAnimationFrame(fn)
+    : (setTimeout(() => fn(performance.now()), 16) as unknown as number)
+const caf = (id: number): void => {
+  if (typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') window.cancelAnimationFrame(id)
+  else clearTimeout(id as unknown as ReturnType<typeof setTimeout>)
+}
 
 const selectMainSessionId = (state: SessionListState): string | undefined =>
   Object.values(state.byId).find(s => (s.retainedBy.mainView ?? 0) > 0)?.id
@@ -101,105 +117,123 @@ function WhaleBadgeOverlay({ item, phase, facing }: { readonly item: ActivityIte
   )
 }
 
-function WhaleAvatar({ whale, prefs, geom, lifecycle, t, onActivate, registerButton }: {
+function WhaleAvatar({ whale, prefs, geom, lifecycle, t, onActivate, onRefreshGeom, registerButton }: {
   readonly whale: WhaleEntity
   readonly prefs: WhalePreferences
   readonly geom: PondGeometry
   readonly lifecycle: WhaleLifecycleController
   readonly t: PropsLocale<typeof NS>['t']
   readonly onActivate: (whale: WhaleEntity, button: HTMLButtonElement, event: MouseEvent, fromKeyboard: boolean) => void
+  readonly onRefreshGeom: () => PondGeometry
   readonly registerButton: (key: string, el: HTMLButtonElement | null) => void
 }) {
   const [hovered, setHovered] = useState(false)
   const [focused, setFocused] = useState(false)
-  const [dragging, setDragging] = useState(false)
-  const [coasting, setCoasting] = useState(false)
+  const [motion, setMotion] = useState<'idle' | MotionPhase>('idle')
+  const [swimFacing, setSwimFacing] = useState<'left' | 'right' | null>(null)
   const [tapping, setTapping] = useState(false)
   const wrapRef = useRef<HTMLDivElement | null>(null)
   const geomRef = useRef(geom)
   geomRef.current = geom
-  const dragRef = useRef<{ id: number; sx: number; sy: number; ox: number; oy: number; moved: boolean } | null>(null)
-  const physRef = useRef<{
-    raf: number; dragging: boolean; x: number; y: number; tx: number; ty: number
-    vx: number; vy: number; rot: number; vrot: number; lastTs: number; wakeAt: number
+  const slotRef = useRef(whale.slot)
+  slotRef.current = whale.slot
+  const motionRef = useRef<'idle' | MotionPhase>('idle')
+  const dragRef = useRef<{
+    id: number; sx: number; sy: number; ox: number; oy: number
+    moved: boolean; reduced: boolean; lastX: number; lastY: number
   } | null>(null)
+  const physRef = useRef<{ raf: number; state: WhaleMotionState } | null>(null)
+  const pausedPosRef = useRef<Point | null>(null)
   const skipClick = useRef(false)
   const keyboard = useRef(false)
 
-  const stopPhysics = () => {
+  const clearMotionDom = () => {
+    const el = wrapRef.current
+    if (!el) return
+    el.style.removeProperty('transform')
+    el.style.removeProperty('--dwp-drag-lift')
+    el.style.removeProperty('--dwp-drag-rot')
+    el.style.removeProperty('--dwp-drag-sx')
+    el.style.removeProperty('--dwp-drag-sy')
+  }
+
+  const applyMotionDom = (state: WhaleMotionState) => {
+    const el = wrapRef.current
+    if (!el) return
+    const ox = state.x - slotRef.current.x
+    const oy = state.y - slotRef.current.y
+    el.style.transform = `translate3d(${ox.toFixed(2)}px, ${oy.toFixed(2)}px, 0)`
+    el.style.setProperty('--dwp-drag-lift', `${state.lift.toFixed(2)}px`)
+    el.style.setProperty('--dwp-drag-rot', `${state.rot.toFixed(2)}deg`)
+    el.style.setProperty('--dwp-drag-sx', state.sx.toFixed(4))
+    el.style.setProperty('--dwp-drag-sy', state.sy.toFixed(4))
+  }
+
+  const stopLoop = () => {
     const p = physRef.current
-    if (p) { cancelAnimationFrame(p.raf); physRef.current = null }
+    if (p) { caf(p.raf); physRef.current = null }
+  }
+
+  const stopMotion = () => {
+    stopLoop()
+    pausedPosRef.current = null
+    clearMotionDom()
+    motionRef.current = 'idle'
+  }
+
+  const settleAt = (pt: Point, g: PondGeometry, emitWake: boolean) => {
+    stopLoop()
+    pausedPosRef.current = null
     const el = wrapRef.current
     if (el) {
-      el.style.removeProperty('--dwp-drag-rot')
-      el.style.removeProperty('--dwp-drag-sx')
-      el.style.removeProperty('--dwp-drag-sy')
+      el.style.transition = 'none'
+      el.style.left = `${Math.round(pt.x)}px`
+      el.style.top = `${Math.round(pt.y)}px`
+      clearMotionDom()
+      raf(() => {
+        if (wrapRef.current === el) el.style.removeProperty('transition')
+      })
     }
+    motionRef.current = 'idle'
+    setMotion('idle')
+    setSwimFacing(null)
+    lifecycle.moveWhale(whale.key, pt, g, emitWake)
   }
-  useEffect(() => stopPhysics, [])
-  useEffect(() => {
-    if (whale.phase === 'diving' || whale.phase.startsWith('feedback-')) {
-      stopPhysics()
-      dragRef.current = null
-      setDragging(false)
-      setCoasting(false)
-    }
-  }, [whale.phase])
 
-  const startPhysics = (x: number, y: number, tx: number, ty: number) => {
-    stopPhysics()
-    const state = { raf: 0, dragging: true, x, y, tx, ty, vx: 0, vy: 0, rot: 0, vrot: 0, lastTs: performance.now(), wakeAt: 0 }
-    physRef.current = state
-    const step = (ts: number) => {
-      const p = physRef.current
-      if (!p) return
-      const dt = Math.min(2, Math.max(0.4, (ts - p.lastTs) / 16.67))
-      p.lastTs = ts
+  const runLoop = (state: WhaleMotionState) => {
+    stopLoop()
+    const holder = { raf: 0, state }
+    physRef.current = holder
+    const tick = (ts: number) => {
+      if (physRef.current !== holder) return
       const g = geomRef.current
-      if (p.dragging) {
-        p.vx = (p.vx + (p.tx - p.x) * 0.24 * dt) * Math.pow(0.7, dt)
-        p.vy = (p.vy + (p.ty - p.y) * 0.24 * dt) * Math.pow(0.7, dt)
-      } else {
-        p.vx *= Math.pow(0.86, dt)
-        p.vy *= Math.pow(0.86, dt)
-      }
-      p.x += p.vx * dt
-      p.y += p.vy * dt
-      if (p.x < g.safeLeft) { p.x = g.safeLeft; p.vx *= -0.35 }
-      else if (p.x > g.safeRight) { p.x = g.safeRight; p.vx *= -0.35 }
-      if (p.y < g.safeTop) { p.y = g.safeTop; p.vy *= -0.35 }
-      else if (p.y > g.safeBottom) { p.y = g.safeBottom; p.vy *= -0.35 }
-
-      const speed = Math.hypot(p.vx, p.vy)
-      const targetRot = Math.max(-20, Math.min(20, p.vx * (p.dragging ? 1.15 : 0.85)))
-      p.vrot = (p.vrot + (targetRot - p.rot) * 0.22 * dt) * Math.pow(0.74, dt)
-      p.rot += p.vrot * dt
-      const sx = p.dragging ? 1.03 + Math.min(speed * 0.0045, 0.08) : 1 + Math.min(speed * 0.003, 0.05)
-      const sy = (p.dragging ? 1.02 : 1) / Math.sqrt(sx)
-
-      const el = wrapRef.current
-      if (el) {
-        el.style.left = `${Math.round(p.x)}px`
-        el.style.top = `${Math.round(p.y)}px`
-        el.style.setProperty('--dwp-drag-rot', `${p.rot.toFixed(2)}deg`)
-        el.style.setProperty('--dwp-drag-sx', sx.toFixed(3))
-        el.style.setProperty('--dwp-drag-sy', sy.toFixed(3))
-      }
-      if (speed > 1.8 && ts - p.wakeAt >= 90) {
-        p.wakeAt = ts
-        lifecycle.moveWhale(whale.key, { x: p.x, y: p.y }, g, true)
-      }
-      if (!p.dragging && speed < 0.22 && Math.abs(p.rot) < 0.25 && Math.abs(p.vrot) < 0.25) {
-        const fx = p.x, fy = p.y
-        stopPhysics()
-        setCoasting(false)
-        lifecycle.moveWhale(whale.key, { x: fx, y: fy }, g, false)
+      const occupied = lifecycle.occupiedAnchors(whale.key)
+      const res = stepWhaleMotion(state, ts, g, occupied)
+      if (res.done) {
+        settleAt(res.finalPoint ?? { x: state.x, y: state.y }, g, res.emitWake)
         return
       }
-      p.raf = requestAnimationFrame(step)
+      applyMotionDom(state)
+      if (res.emitWake) lifecycle.emitWake({ x: state.x, y: state.y })
+      if (res.phaseChanged) {
+        motionRef.current = state.phase
+        setMotion(state.phase)
+      }
+      if (res.facingChanged) setSwimFacing(state.facing)
+      holder.raf = raf(tick)
     }
-    state.raf = requestAnimationFrame(step)
+    holder.raf = raf(tick)
   }
+
+  useEffect(() => stopMotion, [])
+  useEffect(() => {
+    if (whale.phase === 'active' || whale.phase === 'diving' || whale.phase.startsWith('feedback-')) {
+      stopMotion()
+      dragRef.current = null
+      setMotion('idle')
+      setSwimFacing(null)
+    }
+  }, [whale.phase])
 
   useEffect(() => {
     if (whale.tapTick === 0) return
@@ -208,8 +242,91 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, t, onActivate, registerBut
     return () => clearTimeout(timer)
   }, [whale.tapTick])
 
+  const finishDrag = (e: React.PointerEvent<HTMLButtonElement>, cancelled: boolean) => {
+    const d = dragRef.current
+    if (!d || d.id !== e.pointerId) return
+    dragRef.current = null
+    if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+      try { e.currentTarget.releasePointerCapture(e.pointerId) } catch {}
+    }
+
+    const g = onRefreshGeom()
+    geomRef.current = g
+    const occupied = lifecycle.occupiedAnchors(whale.key)
+
+    if (!d.moved) {
+      const paused = pausedPosRef.current
+      if (!paused) return
+      pausedPosRef.current = null
+      if (isAllowedRestPoint(paused, g, occupied)) {
+        settleAt(paused, g, false)
+      } else if (d.reduced) {
+        clearMotionDom()
+        motionRef.current = 'idle'
+        setMotion('idle')
+        setSwimFacing(null)
+        lifecycle.moveWhale(whale.key, findReturnTarget(paused, g, occupied), g, false)
+      } else {
+        const state = createDragMotion(paused, paused, performance.now())
+        startSwimBack(state, g, occupied)
+        motionRef.current = 'swimming'
+        setMotion('swimming')
+        setSwimFacing(state.facing)
+        runLoop(state)
+      }
+      return
+    }
+
+    skipClick.current = true
+    if (d.reduced) {
+      const pt = { x: d.lastX, y: d.lastY }
+      if (isAllowedRestPoint(pt, g, occupied)) {
+        settleAt(pt, g, false)
+      } else {
+        // In reduced-motion mode, slide cleanly from the release point to the safe spot via CSS transition.
+        const el = wrapRef.current
+        if (el) {
+          el.style.transition = 'none'
+          el.style.left = `${Math.round(pt.x)}px`
+          el.style.top = `${Math.round(pt.y)}px`
+          clearMotionDom()
+          void el.offsetWidth
+          el.style.removeProperty('transition')
+        }
+        motionRef.current = 'idle'
+        setMotion('idle')
+        setSwimFacing(null)
+        lifecycle.moveWhale(whale.key, findReturnTarget(pt, g, occupied), g, false)
+      }
+      return
+    }
+
+    const active = physRef.current
+    if (!active) return
+    if (cancelled) {
+      const pt = { x: active.state.x, y: active.state.y }
+      if (isAllowedRestPoint(pt, g, occupied)) {
+        settleAt(pt, g, false)
+      } else {
+        startSwimBack(active.state, g, occupied)
+        motionRef.current = 'swimming'
+        setMotion('swimming')
+        setSwimFacing(active.state.facing)
+      }
+      return
+    }
+
+    const res = releaseDragMotion(active.state, g, occupied, performance.now())
+    if (res.phaseChanged) {
+      motionRef.current = active.state.phase
+      setMotion(active.state.phase)
+    }
+    if (res.facingChanged) setSwimFacing(active.state.facing)
+  }
+
   const { item } = whale.row
   const sprite = resolveSprite(prefs)
+  const facing = swimFacing ?? whale.slot.facing
   const peekShift = Math.max(0, 140 - whale.slot.x) - Math.max(0, (whale.slot.x + 140) - geom.width)
   const subtitle = [item.subtitle, item.meta || (!item.ariaHasPopup ? t('openSessionHint') : '')].filter(Boolean).join(' · ')
   const ariaLabel = [`${item.kindLabel}: ${item.title || t('pendingFallback')}`, item.subtitle ? `${t('fromSession')} ${item.subtitle}` : ''].filter(Boolean).join(', ')
@@ -220,13 +337,17 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, t, onActivate, registerBut
       className="dwp-whale"
       data-whale-key={whale.key}
       data-phase={whale.phase}
-      data-facing={whale.slot.facing}
+      data-facing={facing}
       data-hovered={hovered || undefined}
       data-focused={focused || undefined}
-      data-dragging={dragging || undefined}
-      data-coasting={coasting || undefined}
-      style={{ left: `${physRef.current ? Math.round(physRef.current.x) : whale.slot.x}px`, top: `${physRef.current ? Math.round(physRef.current.y) : whale.slot.y}px` }}
-      onPointerEnter={() => { setHovered(true); lifecycle.hoverWhale(whale.key) }}
+      data-dragging={motion === 'dragging' || undefined}
+      data-coasting={motion === 'coasting' || undefined}
+      data-swimming={motion === 'swimming' || undefined}
+      style={{ left: `${whale.slot.x}px`, top: `${whale.slot.y}px` }}
+      onPointerEnter={() => {
+        setHovered(true)
+        if (motionRef.current === 'idle') lifecycle.hoverWhale(whale.key)
+      }}
       onPointerLeave={() => setHovered(false)}
       onContextMenu={(e) => { e.preventDefault(); lifecycle.dismissWhale(whale.key) }}
     >
@@ -252,11 +373,17 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, t, onActivate, registerBut
         onPointerDown={(e) => {
           keyboard.current = false
           if (e.button !== 0 || whale.phase === 'active') return
-          const cur = physRef.current
-          const ox = cur ? cur.x : whale.slot.x
-          const oy = cur ? cur.y : whale.slot.y
-          if (cur) { stopPhysics(); setCoasting(false) }
-          dragRef.current = { id: e.pointerId, sx: e.clientX, sy: e.clientY, ox, oy, moved: false }
+          const g = onRefreshGeom()
+          geomRef.current = g
+          const cur = physRef.current?.state
+          const ox = cur ? cur.x : pausedPosRef.current?.x ?? whale.slot.x
+          const oy = cur ? cur.y : pausedPosRef.current?.y ?? whale.slot.y
+          if (cur) {
+            stopLoop()
+            pausedPosRef.current = { x: ox, y: oy }
+          }
+          const reduced = typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+          dragRef.current = { id: e.pointerId, sx: e.clientX, sy: e.clientY, ox, oy, moved: false, reduced, lastX: ox, lastY: oy }
           e.currentTarget.setPointerCapture?.(e.pointerId)
         }}
         onPointerMove={(e) => {
@@ -265,44 +392,33 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, t, onActivate, registerBut
           const dx = e.clientX - d.sx
           const dy = e.clientY - d.sy
           if (!d.moved && Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) return
-          const tx = Math.max(geom.safeLeft, Math.min(geom.safeRight, d.ox + dx))
-          const ty = Math.max(geom.safeTop, Math.min(geom.safeBottom, d.oy + dy))
-          const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+          const g = geomRef.current
+          const b = dragBounds(g)
+          const tx = Math.max(b.left, Math.min(b.right, d.ox + dx))
+          const ty = Math.max(b.top, Math.min(b.bottom, d.oy + dy))
+          d.lastX = tx
+          d.lastY = ty
           if (!d.moved) {
             d.moved = true
-            setDragging(true)
-            if (!reduced) startPhysics(d.ox, d.oy, tx, ty)
-          }
-          if (reduced) {
-            lifecycle.moveWhale(whale.key, { x: tx, y: ty }, geom, false)
-          } else if (physRef.current) {
-            physRef.current.tx = tx
-            physRef.current.ty = ty
-          }
-        }}
-        onPointerUp={(e) => {
-          const d = dragRef.current
-          if (!d || d.id !== e.pointerId) return
-          dragRef.current = null
-          if (d.moved) {
-            skipClick.current = true
-            setDragging(false)
-            if (physRef.current) {
-              physRef.current.dragging = false
-              setCoasting(true)
+            pausedPosRef.current = null
+            motionRef.current = 'dragging'
+            setMotion('dragging')
+            setSwimFacing(null)
+            if (!d.reduced) {
+              const state = createDragMotion({ x: d.ox, y: d.oy }, { x: tx, y: ty }, performance.now())
+              runLoop(state)
             }
           }
-        }}
-        onPointerCancel={() => {
-          dragRef.current = null
-          setDragging(false)
-          if (physRef.current) {
-            const { x, y } = physRef.current
-            stopPhysics()
-            setCoasting(false)
-            lifecycle.moveWhale(whale.key, { x, y }, geom, false)
+          if (d.reduced) {
+            const el = wrapRef.current
+            if (el) el.style.transform = `translate3d(${(tx - slotRef.current.x).toFixed(2)}px, ${(ty - slotRef.current.y).toFixed(2)}px, 0)`
+          } else if (physRef.current) {
+            updateDragTarget(physRef.current.state, { x: tx, y: ty }, g, performance.now())
           }
         }}
+        onPointerUp={e => finishDrag(e, false)}
+        onPointerCancel={e => finishDrag(e, true)}
+        onLostPointerCapture={e => finishDrag(e, true)}
         onClick={(e) => {
           if (skipClick.current) { skipClick.current = false; return }
           if (e.detail > 1) return
@@ -336,7 +452,7 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, t, onActivate, registerBut
               <div className="dwp-flip">
                 <img className={sprite.custom ? 'dwp-sprite dwp-sprite-custom' : 'dwp-sprite'} src={sprite.src} alt="" draggable={false} />
               </div>
-              <WhaleBadgeOverlay item={item} phase={whale.phase} facing={whale.slot.facing} />
+              <WhaleBadgeOverlay item={item} phase={whale.phase} facing={facing} />
             </div>
           </div>
         </div>
@@ -392,6 +508,7 @@ export function PondOverlay({ ctx, bridge, prefsStore, sound, t, usePanelInfo }:
   }, [hub, prefs?.suppressAutoExpand])
 
   const requestSync = useRef<() => void>(null)
+  const refreshGeomRef = useRef<() => PondGeometry>(() => measurePondGeometry())
   useEffect(() => { requestSync.current?.() }, [prefs])
 
   useEffect(() => {
@@ -400,21 +517,48 @@ export function PondOverlay({ ctx, bridge, prefsStore, sound, t, usePanelInfo }:
     let active = true
     let queued = false
     let layout: PondGeometry | undefined
+    let layoutDirty = true
     let currentSessionId: string | undefined
-    const readMainSession = () => prefsStore.getSnapshot().onlyOtherSessions
-      ? selectMainSessionId(ctx.sessions.list.getSnapshot()) : undefined
+    let mainSessionId: string | undefined
+    let rebindRaf: number | undefined
+    const readMainSession = () => selectMainSessionId(ctx.sessions.list.getSnapshot())
+    const readFilterSession = () => prefsStore.getSnapshot().onlyOtherSessions ? readMainSession() : undefined
+
+    const applyLayout = (): PondGeometry => {
+      const next = measurePondGeometry()
+      const changed = !sameGeometry(layout, next)
+      layout = next
+      layoutDirty = false
+      if (changed) {
+        if (visible) setGeom(next)
+        lifecycle.relayout(next, prefsStore.getSnapshot().zone)
+      }
+      return next
+    }
+    refreshGeomRef.current = () => {
+      if (!active) return layout ?? measurePondGeometry()
+      return applyLayout()
+    }
+
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => {
+      layoutDirty = true
+      schedule()
+    }) : undefined
+    const rebindObservers = () => {
+      if (!ro) return
+      ro.disconnect()
+      for (const target of collectObservableLayoutBoxes(document)) ro.observe(target)
+    }
+
     const sync = () => {
       queued = false
       if (!active || bridge.connection.getSnapshot().hub !== hub) return
       const prefs = prefsStore.getSnapshot()
-      if (!layout) {
-        layout = measurePondGeometry()
-        if (visible) setGeom(layout)
-        lifecycle.relayout(layout, prefs.zone)
-      }
+      if (layoutDirty || !layout) applyLayout()
       // A session switch and its pending requests can arrive in either order in one turn.
-      currentSessionId = readMainSession()
-      lifecycle.sync({ feed: hub?.feed.getSnapshot() ?? null, prefs, geom: layout, currentSessionId })
+      currentSessionId = readFilterSession()
+      mainSessionId = readMainSession()
+      lifecycle.sync({ feed: hub?.feed.getSnapshot() ?? null, prefs, geom: layout!, currentSessionId })
     }
     const schedule = () => {
       if (!active || queued) return
@@ -422,10 +566,24 @@ export function PondOverlay({ ctx, bridge, prefsStore, sound, t, usePanelInfo }:
       queueMicrotask(sync)
     }
     requestSync.current = schedule
-    const updateGeom = () => { layout = undefined; schedule() }
+    const updateGeom = () => { layoutDirty = true; schedule() }
     const stopFeed = hub?.feed.subscribe(schedule)
     const stopSessions = hub && ctx.sessions.list.subscribe(() => {
-      if (!queued && readMainSession() !== currentSessionId) schedule()
+      const nextMain = readMainSession()
+      const nextFilter = readFilterSession()
+      const sessionChanged = nextMain !== mainSessionId
+      mainSessionId = nextMain
+      if (!queued && nextFilter !== currentSessionId) schedule()
+      if (sessionChanged && visible) {
+        // Switching between blank/hero and active conversations mounts a new composer box.
+        if (rebindRaf !== undefined) caf(rebindRaf)
+        rebindRaf = raf(() => {
+          rebindRaf = undefined
+          if (!active) return
+          rebindObservers()
+          applyLayout()
+        })
+      }
     })
     // While visible the React preference subscription already requests a sync.
     const stopPrefs = visible ? undefined : prefsStore.subscribe(schedule)
@@ -435,16 +593,12 @@ export function PondOverlay({ ctx, bridge, prefsStore, sound, t, usePanelInfo }:
     window.addEventListener('pointermove', onPointer, { passive: true })
     window.addEventListener('pointerdown', onGesture, { passive: true, once: true })
     window.addEventListener('keydown', onGesture, { passive: true, once: true })
-    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateGeom) : undefined
-    if (ro) {
-      ro.observe(document.documentElement)
-      const composer = document.querySelector('[data-slot="conversation.composer"]')
-      if (composer) ro.observe(composer)
-    }
+    rebindObservers()
     schedule()
     return () => {
       active = false
       requestSync.current = null
+      if (rebindRaf !== undefined) caf(rebindRaf)
       stopFeed?.()
       stopSessions?.()
       stopPrefs?.()
@@ -505,7 +659,17 @@ export function PondOverlay({ ctx, bridge, prefsStore, sound, t, usePanelInfo }:
       </svg>
       <WaterRippleLayer ripples={pond.ripples} />
       {pond.whales.map(whale => (
-        <WhaleAvatar key={whale.key} whale={whale} prefs={prefs} geom={geom} lifecycle={lifecycle} t={t} onActivate={handleActivate} registerButton={registerButton} />
+        <WhaleAvatar
+          key={whale.key}
+          whale={whale}
+          prefs={prefs}
+          geom={geom}
+          lifecycle={lifecycle}
+          t={t}
+          onActivate={handleActivate}
+          onRefreshGeom={() => refreshGeomRef.current()}
+          registerButton={registerButton}
+        />
       ))}
       {hasBuoy && (
         <button

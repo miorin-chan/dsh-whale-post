@@ -61,6 +61,8 @@ export interface WhaleLifecycleController {
   setPointer(point: Point | null): void
   relayout(geom: PondGeometry, zone: WhalePreferences['zone']): void
   moveWhale(key: string, point: Point, geom: PondGeometry, emitWake: boolean): void
+  emitWake(point: Point): void
+  occupiedAnchors(excludeKey?: string): Point[]
   hoverWhale(key: string): void
   canActivate(key: string): boolean
   markActivated(key: string): ActivityRow | null
@@ -92,10 +94,12 @@ const isEligible = (row: ActivityRow, onlyOther: boolean, currentSessionId: stri
 
 export function createWhaleLifecycle(options: {
   readonly now?: () => number
+  readonly random?: () => number
   readonly timings?: Partial<LifecycleTimings>
   readonly onSound?: (cue: SoundCue) => void
 } = {}): WhaleLifecycleController {
   const now = options.now ?? (() => Date.now())
+  const random = options.random ?? Math.random
   const t: LifecycleTimings = {
     ...DEFAULT_TIMINGS, ...options.timings,
     rippleDurations: { ...DEFAULT_TIMINGS.rippleDurations, ...options.timings?.rippleDurations },
@@ -105,8 +109,14 @@ export function createWhaleLifecycle(options: {
   const whales = new Map<string, LiveWhale>()
   const dismissed = new Set<string>()
   const ripples: PondRipple[] = []
+  const recentSpawns: Point[] = []
   const rippleTimers = new Map<number, ReturnType<typeof setTimeout>>()
   const listeners = new Set<() => void>()
+
+  const recordSpawn = (pt: Point) => {
+    recentSpawns.push({ x: pt.x, y: pt.y })
+    if (recentSpawns.length > 3) recentSpawns.shift()
+  }
 
   let nextRippleId = 1
   let pointer: Point | null = null
@@ -243,7 +253,8 @@ export function createWhaleLifecycle(options: {
     for (const row of waiting) {
       if (whales.has(row.key) || liveCount() >= cap) continue
       const occupied = [...whales.values()].map(w => ({ x: w.slot.x, y: w.slot.y }))
-      const slot = allocateWhaleSlot({ key: row.key, zone: prefs.zone, geom, occupied, pointer })
+      const slot = allocateWhaleSlot({ key: row.key, zone: prefs.zone, geom, occupied, pointer, recent: recentSpawns, random })
+      recordSpawn(slot)
       const active = row.item.active === true
       const entity: LiveWhale = {
         key: row.key, sourceId: row.sourceId, row, slot, emergedAt: now(),
@@ -283,7 +294,7 @@ export function createWhaleLifecycle(options: {
         const occupied = [...whales.values()].filter(w => w.pinnedByUser).map(w => ({ x: w.slot.x, y: w.slot.y }))
         for (const w of whales.values()) {
           if (w.pinnedByUser || isExiting(w.phase)) continue
-          w.slot = allocateWhaleSlot({ key: w.key, zone: params.prefs.zone, geom: params.geom, occupied, pointer })
+          w.slot = allocateWhaleSlot({ key: w.key, zone: params.prefs.zone, geom: params.geom, occupied, pointer, random })
           occupied.push({ x: w.slot.x, y: w.slot.y })
         }
       }
@@ -308,6 +319,19 @@ export function createWhaleLifecycle(options: {
       w.pinnedByUser = true
       if (emitWake) spawnRipple('wake', w.slot.x, w.slot.y)
       publish()
+    },
+    emitWake(pt) {
+      if (disposed) return
+      spawnRipple('wake', Math.round(pt.x), Math.round(pt.y))
+      publish()
+    },
+    occupiedAnchors(excludeKey) {
+      const pts: Point[] = []
+      for (const w of whales.values()) {
+        if (w.key === excludeKey || w.phase === 'diving') continue
+        pts.push({ x: w.slot.x, y: w.slot.y })
+      }
+      return pts
     },
     hoverWhale(key) {
       const w = whales.get(key)
@@ -354,6 +378,7 @@ export function createWhaleLifecycle(options: {
       for (const timer of rippleTimers.values()) clearTimeout(timer)
       rippleTimers.clear()
       ripples.length = 0
+      recentSpawns.length = 0
       dismissed.clear()
       listeners.clear()
     },
