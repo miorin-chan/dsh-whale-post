@@ -504,10 +504,12 @@ test('sound engine unlocks lazily, throttles emerge, respects mute/hidden, and d
 
   engine.play('pet', true) // 2-note soft pet chirp
   assert.equal(notes, 6)
+  engine.play('pat', true) // 2-note bouncy pat pop
+  assert.equal(notes, 8)
   engine.play('happy-dive', true) // 3-note joyful exit chime
-  assert.equal(notes, 9)
+  assert.equal(notes, 11)
   engine.play('pet', false) // muted
-  assert.equal(notes, 9)
+  assert.equal(notes, 11)
 
   engine.dispose()
   assert.equal(closed, true)
@@ -1066,26 +1068,43 @@ test('casual visitor lifecycle schedules random visits, enforces click guard, di
   assert.equal(sounds.at(-1), 'clear', 'Inbox Zero still triggers while casual visitor is floating')
   test.mock.timers.tick(700)
 
-  // Petting the visitor twice then dismissing triggers feedback-petted + happy-dive ripple & cue
+  // Petting and patting produce distinct ripples & cues, and either triggers feedback-petted + happy-dive on exit
   assert.equal(life.petWhale('nonexistent'), false)
+  assert.equal(life.patWhale('nonexistent'), false)
   assert.equal(life.petWhale(plugin.VISITOR_WHALE_KEY), true)
-  assert.equal(life.petWhale(plugin.VISITOR_WHALE_KEY), true)
-  visitor = life.getSnapshot().whales.find(w => w.kind === 'visitor')
-  assert.equal(visitor?.petCount, 2)
   assert.equal(sounds.at(-1), 'pet')
   assert.ok(life.getSnapshot().ripples.some(r => r.kind === 'pet'))
+  assert.equal(life.patWhale(plugin.VISITOR_WHALE_KEY), true)
+  assert.equal(sounds.at(-1), 'pat')
+  assert.ok(life.getSnapshot().ripples.some(r => r.kind === 'pat'))
+  visitor = life.getSnapshot().whales.find(w => w.kind === 'visitor')
+  assert.equal(visitor?.petCount, 1)
+  assert.equal(visitor?.patCount, 1)
+  assert.equal(visitor?.lastInteraction, 'pat')
 
   life.dismissVisitor(plugin.VISITOR_WHALE_KEY)
   visitor = life.getSnapshot().whales.find(w => w.kind === 'visitor')
   assert.equal(visitor?.phase, 'feedback-petted')
   assert.equal(visitor?.pettedOnExit, true)
-  // Cannot pet again once exiting
+  // Cannot pet or pat once exiting
   assert.equal(life.petWhale(plugin.VISITOR_WHALE_KEY), false)
+  assert.equal(life.patWhale(plugin.VISITOR_WHALE_KEY), false)
   test.mock.timers.tick(450)
   assert.equal(sounds.at(-1), 'happy-dive')
   assert.ok(life.getSnapshot().ripples.some(r => r.kind === 'happy-dive'))
   test.mock.timers.tick(700)
   assert.equal(life.getSnapshot().whales.length, 0)
+
+  // Pat-only interaction also unlocks happy exit
+  life.summonVisitor()
+  test.mock.timers.tick(400)
+  assert.equal(life.patWhale(plugin.VISITOR_WHALE_KEY), true)
+  life.dismissVisitor(plugin.VISITOR_WHALE_KEY)
+  visitor = life.getSnapshot().whales.find(w => w.kind === 'visitor')
+  assert.equal(visitor?.phase, 'feedback-petted')
+  assert.equal(visitor?.pettedOnExit, true)
+  test.mock.timers.tick(450)
+  test.mock.timers.tick(700)
 
   // Disabling casual visits while a visitor is floating dives it silently without happy exit
   life.summonVisitor()
@@ -1115,7 +1134,7 @@ test('casual visitor lifecycle schedules random visits, enforces click guard, di
   life.dispose()
 })
 
-test('casual visitor works in React UI (even without Activity Hub): one-shot summon, cadence, clean chrome, left/right pet, fast/slow dblclick', async test => {
+test('casual visitor works in React UI (even without Activity Hub): one-shot summon, 2s idle tooltip, click pet, dblclick pat, right-click dive', async test => {
   const { container, render, notes, commits, tick } = mountPond(test)
   const selectCadence = (index: number) => act(async () => {
     container.querySelectorAll<HTMLButtonElement>('[data-dsh-whale-casual-visit] [role="tab"]')[index]!.click()
@@ -1146,13 +1165,14 @@ test('casual visitor works in React UI (even without Activity Hub): one-shot sum
   assert.equal(summonBtn.getAttribute('aria-pressed'), 'false')
   assert.ok(getVisitor())
   assert.equal(getVisitor()?.getAttribute('data-pet-count'), '0')
+  assert.equal(getVisitor()?.getAttribute('data-pat-count'), '0')
   assert.equal(getVisitor()?.querySelector('.dwp-badge-idle'), null, 'casual visitor has no urgent !/? badge')
-  assert.equal(getVisitor()?.querySelector('.dwp-peek'), null, 'casual visitor has no verbose hover status card')
+  assert.equal(getVisitor()?.querySelector('.dwp-peek'), null, 'casual visitor has no request peek card')
   assert.equal(getVisitor()?.querySelector('.dwp-dismiss'), null, 'casual visitor has no corner close button')
+  assert.equal(getVisitor()?.getAttribute('data-idle-hint'), null, 'idle tooltip is hidden initially')
   assert.equal(notes.at(-1), 480, 'emerge cue plays')
   await tick(400)
 
-  // 1) Fast double-click on an unpetted visitor cancels left-click pet and dives calmly (no pet or happy-dive cue)
   const clickMouse = (btn: HTMLButtonElement, detail: number) => act(async () => {
     btn.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true, clientX: 500, clientY: 300, detail }))
   })
@@ -1162,64 +1182,78 @@ test('casual visitor works in React UI (even without Activity Hub): one-shot sum
   const rightClick = (el: HTMLElement) => act(async () => {
     el.dispatchEvent(new window.MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }))
   })
+  const hoverStill = (el: HTMLElement, x: number, y: number) => act(async () => {
+    el.dispatchEvent(new window.MouseEvent('pointerover', { bubbles: true, clientX: x, clientY: y }))
+    el.dispatchEvent(new window.MouseEvent('mouseover', { bubbles: true, clientX: x, clientY: y }))
+  })
+  const moveMouse = (el: HTMLElement, x: number, y: number) => act(async () => {
+    el.dispatchEvent(new window.MouseEvent('pointermove', { bubbles: true, clientX: x, clientY: y }))
+  })
 
-  const notesBeforeFastDbl = notes.length
-  await clickMouse(getVisitorBtn()!, 1)
-  await tick(100)
-  await clickMouse(getVisitorBtn()!, 2)
-  await dblClickMouse(getVisitorBtn()!)
+  // 1) Idle-hover tooltip waits ~2s of stillness, resets when moving, and hides immediately on action
+  await hoverStill(getVisitor()!, 500, 300)
+  await tick(1500)
+  assert.equal(getVisitor()?.getAttribute('data-idle-hint'), null, 'tooltip stays hidden before 2s')
+  await moveMouse(getVisitor()!, 512, 300) // moved > 3px: resets the 2s stillness timer
+  await tick(1500)
+  assert.equal(getVisitor()?.getAttribute('data-idle-hint'), null, 'moving resets the 2s stillness timer')
+  await tick(600)
+  assert.equal(getVisitor()?.getAttribute('data-idle-hint'), 'true', 'tooltip appears after 2s stationary hover')
+  assert.equal(getVisitor()?.querySelector('.dwp-visitor-tip')?.textContent, plugin.LABELS.en.visitorHoverHint)
+
+  // Right-click on untouched visitor hides tooltip immediately and dives calmly
+  const notesBeforeCalmDive = notes.length
+  await rightClick(getVisitor()!)
+  assert.equal(getVisitor()?.getAttribute('data-idle-hint'), null)
   assert.equal(getVisitor()?.getAttribute('data-phase'), 'feedback-external')
   assert.equal(getVisitor()?.getAttribute('data-petted-exit'), null)
   await tick(150)
-  assert.deepEqual(notes.slice(notesBeforeFastDbl), [680], 'fast double-click on unpetted visitor plays calm dive only')
+  assert.deepEqual(notes.slice(notesBeforeCalmDive), [680], 'right-click on untouched visitor plays calm dive only')
   await tick(700)
   assert.equal(Boolean(getVisitor()), false)
 
-  // 2) Summon again -> slow double-click (260ms gap) on unpetted visitor STILL dives calmly
+  // 2) Single-click pets (摸摸), double-click pats (拍拍) with distinct reactions, then right-click dives happily
   await clickSummon()
   await tick(400)
-  assert.ok(getVisitor())
-  await clickMouse(getVisitorBtn()!, 1)
-  await tick(260)
-  await clickMouse(getVisitorBtn()!, 2)
-  await dblClickMouse(getVisitorBtn()!)
-  assert.equal(getVisitor()?.getAttribute('data-phase'), 'feedback-external', 'slow double-click on unpetted visitor still uses calm exit')
-  assert.equal(getVisitor()?.getAttribute('data-petted-exit'), null)
-  await tick(150)
-  await tick(700)
-  assert.equal(Boolean(getVisitor()), false)
-
-  // 3) Summon again -> right-click pets immediately (without dismissing!), left-click pets, then double-click triggers happy exit!
-  await clickSummon()
-  await tick(400)
+  await hoverStill(getVisitor()!, 500, 300)
   const notesBeforePet = notes.length
-  await rightClick(getVisitor()!)
-  assert.equal(getVisitor()?.getAttribute('data-phase'), 'floating', 'right-click pets visitor instead of dismissing it')
-  assert.equal(getVisitor()?.getAttribute('data-pet-count'), '1')
-  assert.equal(getVisitor()?.getAttribute('data-petted'), 'true')
-  assert.deepEqual(notes.slice(notesBeforePet), [560, 740], 'right-click pet plays 2-note pet cue immediately')
-
-  // Also test left-click pet (single click + 220ms confirm)
   await clickMouse(getVisitorBtn()!, 1)
   await tick(230)
-  assert.equal(getVisitor()?.getAttribute('data-pet-count'), '2')
+  assert.equal(getVisitor()?.getAttribute('data-pet-count'), '1')
+  assert.equal(getVisitor()?.getAttribute('data-pat-count'), '0')
+  assert.equal(getVisitor()?.getAttribute('data-petted'), 'true')
+  assert.ok(getVisitor()?.querySelector('[data-burst-kind="pet"]'), 'single-click shows gentle pet heart burst')
+  assert.deepEqual(notes.slice(notesBeforePet), [540, 680], 'single-click plays soft 2-note pet cue')
 
-  // Double-click after petting triggers happy exit + happy-dive ripple & 3-note chime
-  const notesBeforeHappyExit = notes.length
-  await tick(500)
+  // Staying hovered after acting does NOT pop the idle tooltip back up
+  await tick(2500)
+  assert.equal(getVisitor()?.getAttribute('data-idle-hint'), null, 'idle tooltip stays suppressed after acting in same hover')
+
+  // Double-click pats (拍拍): cancels pending single-click pet so petCount stays 1 and patCount becomes 1
+  const notesBeforePat = notes.length
   await clickMouse(getVisitorBtn()!, 1)
   await tick(100)
   await clickMouse(getVisitorBtn()!, 2)
   await dblClickMouse(getVisitorBtn()!)
+  await tick(250)
+  assert.equal(getVisitor()?.getAttribute('data-pet-count'), '1', 'double-click cancels pending single-click pet')
+  assert.equal(getVisitor()?.getAttribute('data-pat-count'), '1')
+  assert.ok(getVisitor()?.querySelector('[data-burst-kind="pat"]'), 'double-click shows splashy pat burst')
+  assert.ok(container.querySelector('[data-ripple-kind="pat"]'))
+  assert.deepEqual(notes.slice(notesBeforePat), [520, 780], 'double-click plays crisp bouncy pat cue')
+
+  // Right-click after petting/patting triggers happy exit + happy-dive ripple & 3-note chime
+  const notesBeforeHappyExit = notes.length
+  await rightClick(getVisitor()!)
   assert.equal(getVisitor()?.getAttribute('data-phase'), 'feedback-petted')
   assert.equal(getVisitor()?.getAttribute('data-petted-exit'), 'true')
   await tick(450)
   assert.ok(container.querySelector('[data-ripple-kind="happy-dive"]'))
-  assert.deepEqual(notes.slice(notesBeforeHappyExit), [587, 784, 988], 'petted retreat plays 3-note joyful chime')
+  assert.deepEqual(notes.slice(notesBeforeHappyExit), [587, 784, 988], 'interacted retreat plays 3-note joyful chime')
   await tick(700)
   assert.equal(Boolean(getVisitor()), false)
 
-  // 4) Switch cadence to short (5-12m) -> random timer surfaces a visitor within 12m; keyboard pets & Escape dives happily
+  // 3) Switch cadence to short (5-12m) -> random timer surfaces a visitor within 12m; keyboard pets & Escape dives happily
   await selectCadence(1)
   await tick(12 * 60_000 + 50)
   await tick(400)
@@ -1247,15 +1281,23 @@ test('casual visitor coexists with Activity Hub request whales and cleans up cle
   const reqEl = container.querySelector<HTMLElement>('[data-whale-kind="request"]')!
   const visEl = container.querySelector<HTMLElement>('[data-whale-kind="visitor"]')!
   assert.ok(reqEl && visEl)
+  // Right-click dismisses both request whales (hidden to buoy) and visitor whales (calm dive) consistently
   await act(async () => {
     reqEl.dispatchEvent(new window.MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }))
     visEl.dispatchEvent(new window.MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }))
   })
   assert.equal(reqEl.getAttribute('data-phase'), 'diving', 'right-click still dismisses request whale')
-  assert.equal(visEl.getAttribute('data-phase'), 'floating', 'right-click pets visitor whale')
-  assert.equal(visEl.getAttribute('data-pet-count'), '1')
+  assert.equal(visEl.getAttribute('data-phase'), 'feedback-external', 'right-click dismisses untouched visitor calmly')
+  await tick(150)
+  await tick(700)
+  assert.equal(Boolean(container.querySelector('[data-whale-kind="visitor"]')), false)
 
-  // Switching back to 'off' silently dives the visitor
+  // Turning off cadence while another visitor is floating silently dives it
+  await act(async () => {
+    container.querySelector<HTMLButtonElement>('[data-dsh-whale-summon]')!.click()
+  })
+  await tick(400)
+  assert.ok(container.querySelector('[data-whale-kind="visitor"]'))
   await act(async () => {
     container.querySelectorAll<HTMLButtonElement>('[data-dsh-whale-casual-visit] [role="tab"]')[0]!.click()
   })

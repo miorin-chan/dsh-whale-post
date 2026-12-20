@@ -21,6 +21,7 @@ import {
   createWhaleLifecycle,
   type PondRipple,
   type RequestWhaleEntity,
+  type VisitorInteractionKind,
   type VisitorSignal,
   type VisitorWhaleEntity,
   type WhaleEntity,
@@ -35,7 +36,8 @@ import {
 const noSubscription = () => () => {}
 const DRAG_THRESHOLD_PX = 6
 const LEFT_PET_DELAY_MS = 210
-const SLOW_DBLCLICK_GRACE_MS = 400
+const HOVER_HINT_DELAY_MS = 2000
+const HOVER_STILL_PX = 3
 const HEART_PATH = 'M0 3.2C-.4 2.7-5.2-.3-5.2-3.1-5.2-4.9-3.8-6.1-2.2-6.1-1.1-6.1-.3-5.5 0-4.7.3-5.5 1.1-6.1 2.2-6.1 3.8-6.1 5.2-4.9 5.2-3.1 5.2-.3.4 2.7 0 3.2Z'
 const raf = (fn: FrameRequestCallback): number =>
   typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function'
@@ -81,6 +83,7 @@ function WaterRippleLayer({ ripples }: { readonly ripples: readonly PondRipple[]
           {r.kind === 'hover' && <span className="dwp-ring dwp-ring-hover" />}
           {r.kind === 'tap' && <span className="dwp-ring dwp-ring-tap" />}
           {r.kind === 'pet' && <span className="dwp-ring dwp-ring-pet" />}
+          {r.kind === 'pat' && <><span className="dwp-ring dwp-ring-pat-a" /><span className="dwp-ring dwp-ring-pat-b" /><span className="dwp-drop dwp-drop-1" /><span className="dwp-drop dwp-drop-2" /><span className="dwp-drop dwp-drop-3" /></>}
           {r.kind === 'dive' && <><span className="dwp-ring dwp-ring-dive-a" /><span className="dwp-ring dwp-ring-dive-b" /></>}
           {r.kind === 'happy-dive' && <>
             <span className="dwp-ring dwp-ring-happy-outer" />
@@ -99,10 +102,10 @@ function WaterRippleLayer({ ripples }: { readonly ripples: readonly PondRipple[]
   )
 }
 
-function VisitorPetOverlay({ whale, facing, petBurstTick }: {
+function VisitorInteractionOverlay({ whale, facing, burst }: {
   readonly whale: VisitorWhaleEntity
   readonly facing: 'left' | 'right'
-  readonly petBurstTick: number
+  readonly burst: { readonly tick: number; readonly kind: VisitorInteractionKind } | null
 }) {
   if (whale.phase === 'feedback-petted') {
     return (
@@ -127,11 +130,34 @@ function VisitorPetOverlay({ whale, facing, petBurstTick }: {
       </div>
     )
   }
-  if (whale.phase === 'diving' || whale.phase === 'feedback-external' || petBurstTick === 0) return null
+  if (whale.phase === 'diving' || whale.phase === 'feedback-external' || !burst) return null
+  if (burst.kind === 'pat') {
+    return (
+      <div key={burst.tick} className="dwp-overlay-slot" data-burst-kind="pat" aria-hidden="true">
+        <svg className="dwp-badge-svg" viewBox="0 0 78 74" fill="none">
+          <g className="dwp-pat-splash" stroke="#38bdf8" strokeWidth="2.1" strokeLinecap="round">
+            <path d="M27 12 22 4M39 9 39 1M51 12 56 4" />
+          </g>
+          <g transform="translate(17 20)"><g className="dwp-pat-drop-l">
+            <circle cx="0" cy="0" r="3.4" fill="#38bdf8" stroke="#fff" strokeWidth="1.15" />
+          </g></g>
+          <g transform="translate(61 19)"><g className="dwp-pat-drop-r">
+            <circle cx="0" cy="0" r="3" fill="#4D6BFE" stroke="#fff" strokeWidth="1.1" />
+          </g></g>
+          <g transform="translate(26 11)"><g className="dwp-spark-pop">
+            <path d="M0 -5.4 1.4 -1.4 5.4 0 1.4 1.4 0 5.4 -1.4 1.4 -5.4 0 -1.4 -1.4Z" fill="#f0b429" stroke="#fff" strokeWidth="1.1" strokeLinejoin="round" />
+          </g></g>
+          <g transform="translate(55 12)"><g className="dwp-spark-pop">
+            <path d="M0 -4.2 1.1 -1.1 4.2 0 1.1 1.1 0 4.2 -1.1 1.1 -4.2 0 -1.1 -1.1Z" fill="#38bdf8" stroke="#fff" strokeWidth="1.05" strokeLinejoin="round" />
+          </g></g>
+        </svg>
+      </div>
+    )
+  }
   const mainX = facing === 'left' ? 18 : 60
   const subX = facing === 'left' ? 58 : 20
   return (
-    <div key={petBurstTick} className="dwp-overlay-slot" aria-hidden="true">
+    <div key={burst.tick} className="dwp-overlay-slot" data-burst-kind="pet" aria-hidden="true">
       <svg className="dwp-badge-svg" viewBox="0 0 78 74" fill="none">
         <g transform={`translate(${mainX} 17)`}><g className="dwp-pet-heart-main">
           <path d={HEART_PATH} fill="#fb7185" stroke="#fff" strokeWidth="1.3" strokeLinejoin="round" />
@@ -139,7 +165,7 @@ function VisitorPetOverlay({ whale, facing, petBurstTick }: {
         <g transform={`translate(${subX} 21)`}><g className="dwp-pet-heart-sub">
           <g transform="scale(0.68)"><path d={HEART_PATH} fill="#fda4af" stroke="#fff" strokeWidth="1.4" strokeLinejoin="round" /></g>
         </g></g>
-        {whale.petCount >= 2 && (
+        {(whale.petCount + whale.patCount) >= 2 && (
           <g transform="translate(39 10)"><g className="dwp-spark-pop">
             <path d="M0 -4.6 1.2 -1.2 4.6 0 1.2 1.2 0 4.6 -1.2 1.2 -4.6 0 -1.2 -1.2Z" fill="#f0b429" stroke="#fff" strokeWidth="1.1" strokeLinejoin="round" />
           </g></g>
@@ -203,11 +229,12 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, t, onActivate, onRefreshGe
 }) {
   const [hovered, setHovered] = useState(false)
   const [focused, setFocused] = useState(false)
+  const [showIdleHint, setShowIdleHint] = useState(false)
   const [motion, setMotion] = useState<'idle' | MotionPhase>('idle')
   const [swimFacing, setSwimFacing] = useState<'left' | 'right' | null>(null)
   const [tapping, setTapping] = useState(false)
-  const [petAnim, setPetAnim] = useState<'a' | 'b' | null>(null)
-  const [petBurstTick, setPetBurstTick] = useState(0)
+  const [reactAnim, setReactAnim] = useState<'pet-a' | 'pet-b' | 'pat-a' | 'pat-b' | null>(null)
+  const [burst, setBurst] = useState<{ readonly tick: number; readonly kind: VisitorInteractionKind } | null>(null)
   const wrapRef = useRef<HTMLDivElement | null>(null)
   const geomRef = useRef(geom)
   geomRef.current = geom
@@ -224,10 +251,31 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, t, onActivate, onRefreshGe
   const keyboard = useRef(false)
   const tapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const petTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const lastLeftPetRef = useRef<{ readonly at: number; readonly hadPetBefore: boolean } | null>(null)
+  const idleHintTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const hoverStillRef = useRef<Point | null>(null)
+  const actedDuringHoverRef = useRef(false)
+  const idleHintVisibleRef = useRef(false)
+  idleHintVisibleRef.current = showIdleHint
 
   const clearPendingLeftPet = () => {
     if (petTimerRef.current !== null) { clearTimeout(petTimerRef.current); petTimerRef.current = null }
+  }
+  const clearIdleHintTimer = () => {
+    if (idleHintTimerRef.current !== null) { clearTimeout(idleHintTimerRef.current); idleHintTimerRef.current = null }
+  }
+  const armIdleHint = () => {
+    if (whale.kind !== 'visitor' || actedDuringHoverRef.current || motionRef.current !== 'idle') return
+    if (whale.phase === 'diving' || whale.phase.startsWith('feedback-')) return
+    clearIdleHintTimer()
+    idleHintTimerRef.current = setTimeout(() => {
+      idleHintTimerRef.current = null
+      if (!actedDuringHoverRef.current && motionRef.current === 'idle') setShowIdleHint(true)
+    }, HOVER_HINT_DELAY_MS)
+  }
+  const markHoverActed = () => {
+    actedDuringHoverRef.current = true
+    clearIdleHintTimer()
+    if (idleHintVisibleRef.current) setShowIdleHint(false)
   }
   const triggerTapSquish = () => {
     setTapping(true)
@@ -316,12 +364,15 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, t, onActivate, onRefreshGe
   useEffect(() => () => {
     stopMotion()
     clearPendingLeftPet()
+    clearIdleHintTimer()
     if (tapTimerRef.current !== null) { clearTimeout(tapTimerRef.current); tapTimerRef.current = null }
   }, [])
   useEffect(() => {
     if (whale.phase === 'active' || whale.phase === 'diving' || whale.phase.startsWith('feedback-')) {
       stopMotion()
       clearPendingLeftPet()
+      clearIdleHintTimer()
+      setShowIdleHint(false)
       dragRef.current = null
       setMotion('idle')
       setSwimFacing(null)
@@ -333,15 +384,17 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, t, onActivate, onRefreshGe
     triggerTapSquish()
   }, [whale.tapTick])
 
-  const petTick = whale.kind === 'visitor' ? whale.petTick : 0
+  const interactionTick = whale.kind === 'visitor' ? whale.interactionTick : 0
+  const lastInteraction = whale.kind === 'visitor' ? whale.lastInteraction : null
   useEffect(() => {
-    if (petTick === 0) return
-    setPetAnim(petTick % 2 === 1 ? 'a' : 'b')
-    setPetBurstTick(petTick)
-    const animTimer = setTimeout(() => setPetAnim(null), 350)
-    const burstTimer = setTimeout(() => setPetBurstTick(cur => (cur === petTick ? 0 : cur)), 720)
+    if (interactionTick === 0 || !lastInteraction) return
+    const variant = interactionTick % 2 === 1 ? 'a' : 'b'
+    setReactAnim(`${lastInteraction}-${variant}`)
+    setBurst({ tick: interactionTick, kind: lastInteraction })
+    const animTimer = setTimeout(() => setReactAnim(null), lastInteraction === 'pat' ? 430 : 390)
+    const burstTimer = setTimeout(() => setBurst(cur => (cur?.tick === interactionTick ? null : cur)), 720)
     return () => { clearTimeout(animTimer); clearTimeout(burstTimer) }
-  }, [petTick])
+  }, [interactionTick, lastInteraction])
 
   const finishDrag = (e: React.PointerEvent<HTMLButtonElement>, cancelled: boolean) => {
     const d = dragRef.current
@@ -428,9 +481,9 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, t, onActivate, onRefreshGe
   const sprite = resolveSprite(prefs)
   const facing = swimFacing ?? whale.slot.facing
   const isVisitor = whale.kind === 'visitor'
-  const visitorPetted = isVisitor && whale.petCount > 0
+  const visitorInteracted = isVisitor && (whale.petCount + whale.patCount) > 0
   const reqItem = whale.kind === 'request' ? whale.row.item : null
-  const peekShift = reqItem ? Math.max(0, 140 - whale.slot.x) - Math.max(0, (whale.slot.x + 140) - geom.width) : 0
+  const peekShift = Math.max(0, 140 - whale.slot.x) - Math.max(0, (whale.slot.x + 140) - geom.width)
   const subtitle = reqItem
     ? [reqItem.subtitle, reqItem.meta || (!reqItem.ariaHasPopup ? t('openSessionHint') : '')].filter(Boolean).join(' · ')
     : ''
@@ -446,26 +499,48 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, t, onActivate, onRefreshGe
       data-whale-kind={whale.kind}
       data-phase={whale.phase}
       data-facing={facing}
-      data-petted={visitorPetted || undefined}
+      data-petted={visitorInteracted || undefined}
       data-pet-count={isVisitor ? whale.petCount : undefined}
+      data-pat-count={isVisitor ? whale.patCount : undefined}
       data-petted-exit={(isVisitor && whale.pettedOnExit) || undefined}
+      data-idle-hint={(isVisitor && showIdleHint) || undefined}
       data-hovered={hovered || undefined}
       data-focused={focused || undefined}
       data-dragging={motion === 'dragging' || undefined}
       data-coasting={motion === 'coasting' || undefined}
       data-swimming={motion === 'swimming' || undefined}
       style={{ left: `${whale.slot.x}px`, top: `${whale.slot.y}px` }}
-      onPointerEnter={() => {
+      onPointerEnter={(e) => {
         setHovered(true)
         if (motionRef.current === 'idle') lifecycle.hoverWhale(whale.key)
+        if (whale.kind === 'visitor') {
+          actedDuringHoverRef.current = false
+          hoverStillRef.current = { x: e.clientX, y: e.clientY }
+          armIdleHint()
+        }
       }}
-      onPointerLeave={() => setHovered(false)}
+      onPointerMove={(e) => {
+        if (whale.kind !== 'visitor' || actedDuringHoverRef.current || idleHintVisibleRef.current || motionRef.current !== 'idle') return
+        const prev = hoverStillRef.current
+        if (!prev || Math.hypot(e.clientX - prev.x, e.clientY - prev.y) >= HOVER_STILL_PX) {
+          hoverStillRef.current = { x: e.clientX, y: e.clientY }
+          armIdleHint()
+        }
+      }}
+      onPointerLeave={() => {
+        setHovered(false)
+        clearIdleHintTimer()
+        hoverStillRef.current = null
+        actedDuringHoverRef.current = false
+        setShowIdleHint(false)
+      }}
       onContextMenu={(e) => {
         e.preventDefault()
         if (whale.kind === 'visitor') {
           if (motionRef.current !== 'idle') return
+          markHoverActed()
           clearPendingLeftPet()
-          lifecycle.petWhale(whale.key)
+          lifecycle.dismissVisitor(whale.key)
         } else {
           lifecycle.dismissWhale(whale.key)
         }
@@ -481,6 +556,11 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, t, onActivate, onRefreshGe
           <span className="dwp-peek-dots"><span className="dwp-peek-dot-lg" /><span className="dwp-peek-dot-sm" /></span>
         </div>
       )}
+      {isVisitor && (
+        <div className="dwp-visitor-tip" role="tooltip" data-below={whale.slot.y < 120 || undefined} style={{ ['--dwp-peek-shift' as string]: `${Math.round(peekShift)}px` }}>
+          {t('visitorHoverHint')}
+        </div>
+      )}
 
       <button
         ref={el => registerButton(whale.key, el)}
@@ -489,12 +569,23 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, t, onActivate, onRefreshGe
         aria-label={ariaLabel}
         aria-haspopup={reqItem?.ariaHasPopup}
         aria-expanded={reqItem?.ariaHasPopup ? reqItem.active === true : undefined}
-        onFocus={() => setFocused(true)}
-        onBlur={() => setFocused(false)}
+        onFocus={() => {
+          setFocused(true)
+          if (whale.kind === 'visitor') {
+            actedDuringHoverRef.current = false
+            armIdleHint()
+          }
+        }}
+        onBlur={() => {
+          setFocused(false)
+          clearIdleHintTimer()
+          setShowIdleHint(false)
+        }}
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') keyboard.current = true
           else if (whale.kind === 'visitor' && (e.key === 'Escape' || e.key === 'Delete' || e.key === 'Backspace')) {
             e.preventDefault()
+            markHoverActed()
             clearPendingLeftPet()
             lifecycle.dismissVisitor(whale.key)
           }
@@ -529,6 +620,7 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, t, onActivate, onRefreshGe
           d.lastY = ty
           if (!d.moved) {
             d.moved = true
+            markHoverActed()
             clearPendingLeftPet()
             pausedPosRef.current = null
             motionRef.current = 'dragging'
@@ -554,6 +646,7 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, t, onActivate, onRefreshGe
           const fromKeyboard = keyboard.current || (e.clientX === 0 && e.clientY === 0)
           keyboard.current = false
           if (whale.kind === 'visitor') {
+            markHoverActed()
             if (fromKeyboard) {
               clearPendingLeftPet()
               lifecycle.petWhale(whale.key)
@@ -565,13 +658,10 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, t, onActivate, onRefreshGe
             }
             if (!lifecycle.canPet(whale.key)) return
             triggerTapSquish()
-            const hadPetBefore = whale.petCount > 0
             clearPendingLeftPet()
             petTimerRef.current = setTimeout(() => {
               petTimerRef.current = null
-              if (lifecycle.petWhale(whale.key)) {
-                lastLeftPetRef.current = { at: Date.now(), hadPetBefore }
-              }
+              lifecycle.petWhale(whale.key)
             }, LEFT_PET_DELAY_MS)
             return
           }
@@ -581,12 +671,9 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, t, onActivate, onRefreshGe
         onDoubleClick={(e) => {
           if (whale.kind !== 'visitor' || motionRef.current !== 'idle') return
           e.preventDefault()
+          markHoverActed()
           clearPendingLeftPet()
-          const recentFirstClickOnly = lastLeftPetRef.current !== null
-            && !lastLeftPetRef.current.hadPetBefore
-            && (Date.now() - lastLeftPetRef.current.at) <= SLOW_DBLCLICK_GRACE_MS
-          lastLeftPetRef.current = null
-          lifecycle.dismissVisitor(whale.key, { forceUnpetted: recentFirstClickOnly })
+          lifecycle.patWhale(whale.key)
         }}
       >
         <span className="dwp-active-halo" aria-hidden="true" />
@@ -598,7 +685,7 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, t, onActivate, onRefreshGe
         <div className="dwp-submerged" aria-hidden="true">
           <div className="dwp-sub-refract">
             <div className="dwp-body">
-              <div className="dwp-tap-layer" data-tapping={tapping || undefined} data-petting={petAnim ?? undefined}>
+              <div className="dwp-tap-layer" data-tapping={tapping || undefined} data-react={reactAnim ?? undefined}>
                 <div className="dwp-flip">
                   <img className="dwp-sub-body" src={sprite.src} alt="" draggable={false} />
                   <img className="dwp-sub-refl" src={sprite.src} alt="" draggable={false} />
@@ -610,12 +697,12 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, t, onActivate, onRefreshGe
         </div>
         <div className="dwp-clip">
           <div className="dwp-body">
-            <div className="dwp-tap-layer" data-tapping={tapping || undefined} data-petting={petAnim ?? undefined}>
+            <div className="dwp-tap-layer" data-tapping={tapping || undefined} data-react={reactAnim ?? undefined}>
               <div className="dwp-flip">
                 <img className={sprite.custom ? 'dwp-sprite dwp-sprite-custom' : 'dwp-sprite'} src={sprite.src} alt="" draggable={false} />
               </div>
               {whale.kind === 'visitor'
-                ? <VisitorPetOverlay whale={whale} facing={facing} petBurstTick={petBurstTick} />
+                ? <VisitorInteractionOverlay whale={whale} facing={facing} burst={burst} />
                 : <WhaleBadgeOverlay item={whale.row.item} phase={whale.phase} facing={facing} />}
             </div>
           </div>

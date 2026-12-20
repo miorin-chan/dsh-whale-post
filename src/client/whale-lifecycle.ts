@@ -23,7 +23,8 @@ export type WhalePhase =
   | 'feedback-external'
   | 'feedback-petted'
   | 'diving'
-export type RippleKind = 'emerge' | 'hover' | 'tap' | 'pet' | 'dive' | 'happy-dive' | 'wake' | 'inbox-zero'
+export type RippleKind = 'emerge' | 'hover' | 'tap' | 'pet' | 'pat' | 'dive' | 'happy-dive' | 'wake' | 'inbox-zero'
+export type VisitorInteractionKind = 'pet' | 'pat'
 export interface PondRipple { readonly id: number; readonly kind: RippleKind; readonly x: number; readonly y: number }
 
 interface WhaleEntityBase {
@@ -45,7 +46,9 @@ export interface RequestWhaleEntity extends WhaleEntityBase {
 export interface VisitorWhaleEntity extends WhaleEntityBase {
   readonly kind: 'visitor'
   readonly petCount: number
-  readonly petTick: number
+  readonly patCount: number
+  readonly interactionTick: number
+  readonly lastInteraction: VisitorInteractionKind | null
   readonly pettedOnExit: boolean
 }
 
@@ -74,7 +77,7 @@ export const DEFAULT_TIMINGS: LifecycleTimings = {
   emergeSettleMs: 360, clickGuardMs: 180, feedbackHoldMs: 240, externalHoldMs: 130, pettedHoldMs: 440,
   diveDurationMs: 660, refillDelayMs: 200,
   rippleDurations: {
-    emerge: 540, hover: 440, tap: 380, pet: 460, dive: 740, 'happy-dive': 960, wake: 420, 'inbox-zero': 980,
+    emerge: 540, hover: 440, tap: 380, pet: 460, pat: 560, dive: 740, 'happy-dive': 960, wake: 420, 'inbox-zero': 980,
   },
   casualVisitRangesMs: CASUAL_VISIT_RANGES_MS,
 }
@@ -101,7 +104,8 @@ export interface WhaleLifecycleController {
   markActivated(key: string): ActivityRow | null
   canPet(key: string): boolean
   petWhale(key: string): boolean
-  dismissVisitor(key: string, options?: { readonly forceUnpetted?: boolean }): void
+  patWhale(key: string): boolean
+  dismissVisitor(key: string): void
   summonVisitor(): void
   dismissWhale(key: string): void
   recallDismissed(): void
@@ -176,7 +180,9 @@ interface LiveRequestWhale extends LiveWhaleBase {
 interface LiveVisitorWhale extends LiveWhaleBase {
   readonly kind: 'visitor'
   petCount: number
-  petTick: number
+  patCount: number
+  interactionTick: number
+  lastInteraction: VisitorInteractionKind | null
   pettedOnExit: boolean
 }
 
@@ -253,7 +259,9 @@ export function createWhaleLifecycle(options: {
         pinnedByUser: w.pinnedByUser,
         tapTick: w.tapTick,
         petCount: w.petCount,
-        petTick: w.petTick,
+        patCount: w.patCount,
+        interactionTick: w.interactionTick,
+        lastInteraction: w.lastInteraction,
         pettedOnExit: w.pettedOnExit,
       })
 
@@ -393,7 +401,9 @@ export function createWhaleLifecycle(options: {
         pinnedByUser: false,
         tapTick: 0,
         petCount: 0,
-        petTick: 0,
+        patCount: 0,
+        interactionTick: 0,
+        lastInteraction: null,
         pettedOnExit: false,
       }
       entity.timer = setTimeout(() => {
@@ -609,16 +619,29 @@ export function createWhaleLifecycle(options: {
       if (disposed || !w || w.kind !== 'visitor' || isExiting(w.phase)) return false
       if (w.phase === 'emerging' && now() - w.emergedAt < t.clickGuardMs) return false
       w.petCount += 1
-      w.petTick += 1
+      w.interactionTick += 1
+      w.lastInteraction = 'pet'
       spawnRipple('pet', w.slot.x, w.slot.y)
       onSound?.('pet')
       publish()
       return true
     },
-    dismissVisitor(key, options) {
+    patWhale(key) {
+      const w = whales.get(key)
+      if (disposed || !w || w.kind !== 'visitor' || isExiting(w.phase)) return false
+      if (w.phase === 'emerging' && now() - w.emergedAt < t.clickGuardMs) return false
+      w.patCount += 1
+      w.interactionTick += 1
+      w.lastInteraction = 'pat'
+      spawnRipple('pat', w.slot.x, w.slot.y)
+      onSound?.('pat')
+      publish()
+      return true
+    },
+    dismissVisitor(key) {
       const w = whales.get(key)
       if (disposed || !w || w.kind !== 'visitor' || isExiting(w.phase)) return
-      const happy = !options?.forceUnpetted && w.petCount > 0
+      const happy = (w.petCount + w.patCount) > 0
       w.pettedOnExit = happy
       beginExit(w, happy ? 'feedback-petted' : 'feedback-external', true)
       publish()
@@ -632,7 +655,7 @@ export function createWhaleLifecycle(options: {
       const w = whales.get(key)
       if (disposed || !w || isExiting(w.phase)) return
       if (w.kind === 'visitor') {
-        const happy = w.petCount > 0
+        const happy = (w.petCount + w.patCount) > 0
         w.pettedOnExit = happy
         beginExit(w, happy ? 'feedback-petted' : 'feedback-external', true)
         publish()
