@@ -42,5 +42,5 @@ or cancelling the underlying request—it remains waiting in Activity hub and ca
 ## Screenshots
 
 <picture> <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/main-en-dark.png">
-<img width="277" alt="Whale girl breaching with a peek bubble summarizing a pending request"
+<img width="227" alt="Whale girl breaching with a peek bubble summarizing a pending request"
 src="docs/assets/screenshots/main-en-light.png"> </picture>
