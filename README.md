@@ -28,9 +28,12 @@ Open the **Whale post** detail page in **Plugins** to customize:
   with an inline **Test** button).
 - **Other sessions only** and **Keep sidebar quiet**: optionally skip the active conversation
   and suppress auto-expanding a collapsed Activity hub sidebar while Whale post is active.
+- **Occasional visits** (off by default): randomly surface for air every `12–30` minutes
+  by default (configurable to `5–12`, `12–30`, or `30–60` minutes, with a **Say hi** preview button).
+  Left- or right-click to pet it, and double-click to let it dive—if you petted it first, it dives away visibly happier.
 
 Drag any whale (> 6 px) to nudge it across the surface.
-Right-click or click its hover close dot to let it dive for now without rejecting
+Right-click a pending request whale or click its hover close dot to let it dive for now without rejecting
 or cancelling the underlying request—it remains waiting in Activity hub and can be recalled from the buoy.
 
 ## Limits

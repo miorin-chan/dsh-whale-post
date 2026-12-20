@@ -23,12 +23,17 @@
   以 `(retainedBy.mainView ?? 0) > 0` 识别主视图会话，避免切换会话时误响。
   当条目未提供 `sessionId` 时默认放行，确保第三方或旧版采集源不会漏报。
 - **偏好与自定义形象存储**：使用浏览器 `localStorage` 键
-  `dsh.whale-post.{skin,custom-image,zone,max-visible,sound-enabled,only-other-sessions,suppress-auto-expand}.v1`，
+  `dsh.whale-post.{skin,custom-image,zone,max-visible,sound-enabled,only-other-sessions,suppress-auto-expand,casual-visit-enabled,casual-visit-interval}.v1`，
   跨标签监听 `storage` 事件。
   导入本机图片时校验白名单 MIME、文件大小与 SVG 安全规则（拒绝脚本与事件属性），保留动图 GIF 原帧，
   按需缩放静态大图，不上传网络。
-- **水滴音效**：基于标准 Web Audio API 实时合成 5 种轻音色，首次用户手势时懒解锁，标签不可见或音频受限时静默跳过，
-  停用时关闭 `AudioContext`。
+- **偶尔冒头**：默认关闭；
+  开启后在 `createWhaleLifecycle` 内维护单只透气小鲸鱼（`kind: 'visitor'`）与随机计时器（`short` 5–12 分钟、
+  `medium` 12–30 分钟、`long` 30–60 分钟），不占用待处理 `maxVisible` 名额或浮标计数，
+  不转发 `hub.activate`；仅在对话页可见且标签非隐藏时冒头，退下后再开始下一轮计时。
+  详情页通过共享 `VisitorSignal` 提供「招呼一下」即时预约。
+- **水滴音效**：基于标准 Web Audio API 实时合成 7 种轻音色（含摸摸与开心退下），首次用户手势时懒解锁，
+  标签不可见或音频受限时静默跳过，停用时关闭 `AudioContext`。
 
 ## 验证命令
 

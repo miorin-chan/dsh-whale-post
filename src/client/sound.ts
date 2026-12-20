@@ -1,6 +1,6 @@
 /** Zero-asset Web Audio API waterdrop synthesizer with gesture unlock and safe silent fallback. */
 
-export type SoundCue = 'emerge' | 'tap' | 'dive' | 'clear' | 'preview'
+export type SoundCue = 'emerge' | 'tap' | 'dive' | 'clear' | 'preview' | 'pet' | 'happy-dive'
 export interface SoundEngine { unlock(): void; play(cue: SoundCue, enabled: boolean): void; dispose(): void }
 
 interface AudioContextLike {
@@ -21,6 +21,8 @@ const CUES: Record<SoundCue, readonly (readonly [number, number, number, number,
   dive: [[0, 680, 410, 0.095, 0.072]],
   clear: [[0, 587, 784, 0.09, 0.07], [0.09, 880, 1140, 0.11, 0.068]],
   preview: [[0, 520, 900, 0.08, 0.08]],
+  pet: [[0, 560, 820, 0.055, 0.058], [0.055, 740, 1020, 0.06, 0.052]],
+  'happy-dive': [[0, 587, 740, 0.065, 0.065], [0.068, 784, 988, 0.07, 0.066], [0.14, 988, 1280, 0.095, 0.062]],
 }
 
 function defaultCreateContext(): AudioContextLike | null {
@@ -59,7 +61,7 @@ export function createSoundEngine(options: {
     unlock() { if (!disposed) { unlocked = true; ensure(true) } },
     play(cue, enabled) {
       if (disposed || (cue !== 'preview' && (!enabled || isHidden()))) return
-      const fromGesture = cue === 'tap' || cue === 'preview'
+      const fromGesture = cue === 'tap' || cue === 'preview' || cue === 'pet' || cue === 'happy-dive'
       if (fromGesture) unlocked = true
       const audio = ensure(fromGesture)
       if (!audio || (!fromGesture && audio.state === 'suspended')) return

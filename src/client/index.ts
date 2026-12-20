@@ -11,6 +11,7 @@ import { createPreferencesStore } from './preferences.js'
 import { registerSettings } from './settings.js'
 import { createSoundEngine } from './sound.js'
 import { PondOverlay } from './view.js'
+import { createVisitorSignal } from './whale-lifecycle.js'
 
 export const inject = ['locale', 'slots', 'layout', 'sessions']
 
@@ -22,14 +23,20 @@ export function apply(ctx: Context): void {
   const prefs = createPreferencesStore()
   const sound = createSoundEngine()
   const bridge = createHubBridge()
-  ctx.effect(() => () => { bridge.dispose(); sound.dispose(); prefs.dispose() }, `${NS}: resources`)
+  const visitorSignal = createVisitorSignal()
+  ctx.effect(() => () => {
+    visitorSignal.dispose()
+    bridge.dispose()
+    sound.dispose()
+    prefs.dispose()
+  }, `${NS}: resources`)
 
-  registerSettings(ctx, bridge, prefs, sound)
+  registerSettings(ctx, bridge, prefs, sound, visitorSignal)
 
   ctx.effect(() => ctx.slots.inject(OVERLAY_SLOT, () => ctx.slots.register({
     name: OVERLAY_SLOT, id: NS, order: 95, locale: NS,
   }, ({ t, usePanelInfo }) => createElement(PondOverlay, {
-    ctx, bridge, prefsStore: prefs, sound, t, usePanelInfo,
+    ctx, bridge, prefsStore: prefs, sound, visitorSignal, t, usePanelInfo,
   }))), `${NS}: overlay`)
 
   ctx.inject([ACTIVITY_HUB_SERVICE] as never, (scope: Context) => {

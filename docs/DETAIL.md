@@ -3,6 +3,6 @@ from **Activity hub** into breaching whales over safe workspace margins.
 Hover to peek at the request summary, click to open the native Activity hub dialog right beside the whale,
 or drag and dive it aside without rejecting the request.
 
-Requires **Activity hub** enabled.
+Requires **Activity hub** enabled for request alerts.
 Choose built-in characters (**Whale girl** / **Paper whale**) or import your own local image, adjust water zones,
-concurrency cap, and synthesized waterdrop audio below.
+concurrency cap, synthesized waterdrop audio, and optional occasional visits below.

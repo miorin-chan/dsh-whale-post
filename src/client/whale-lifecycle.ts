@@ -1,28 +1,55 @@
-/** Pure whale lifecycle controller: FIFO cap, click guard, receipts, dismiss/recall, and Inbox Zero. */
+/** Pure whale lifecycle controller: FIFO cap, click guard, receipts, dismiss/recall, Inbox Zero, and casual visits. */
 
 import type { ActivityFeedSnapshot, ActivityRow } from './hub-client.js'
 import {
   allocateWhaleSlot, clampWhalePosition, effectiveMaxVisible, toSlot,
   type Point, type PondGeometry, type WhaleSlot,
 } from './pond-layout.js'
-import type { WhalePreferences } from './preferences.js'
+import {
+  CASUAL_VISIT_RANGES_MS,
+  type CasualVisitInterval,
+  type WhalePreferences,
+} from './preferences.js'
 import type { SoundCue } from './sound.js'
 
-export type WhalePhase = 'emerging' | 'floating' | 'active' | 'feedback-ok' | 'feedback-reject' | 'feedback-external' | 'diving'
-export type RippleKind = 'emerge' | 'hover' | 'tap' | 'dive' | 'wake' | 'inbox-zero'
+export const VISITOR_WHALE_KEY = 'dsh-whale-post:visitor'
+
+export type WhalePhase =
+  | 'emerging'
+  | 'floating'
+  | 'active'
+  | 'feedback-ok'
+  | 'feedback-reject'
+  | 'feedback-external'
+  | 'feedback-petted'
+  | 'diving'
+export type RippleKind = 'emerge' | 'hover' | 'tap' | 'pet' | 'dive' | 'happy-dive' | 'wake' | 'inbox-zero'
 export interface PondRipple { readonly id: number; readonly kind: RippleKind; readonly x: number; readonly y: number }
 
-export interface WhaleEntity {
+interface WhaleEntityBase {
   readonly key: string
-  readonly sourceId: string
-  readonly row: ActivityRow
   readonly phase: WhalePhase
   readonly slot: WhaleSlot
   readonly emergedAt: number
   readonly pinnedByUser: boolean
-  readonly interactedViaPond: boolean
   readonly tapTick: number
 }
+
+export interface RequestWhaleEntity extends WhaleEntityBase {
+  readonly kind: 'request'
+  readonly sourceId: string
+  readonly row: ActivityRow
+  readonly interactedViaPond: boolean
+}
+
+export interface VisitorWhaleEntity extends WhaleEntityBase {
+  readonly kind: 'visitor'
+  readonly petCount: number
+  readonly petTick: number
+  readonly pettedOnExit: boolean
+}
+
+export type WhaleEntity = RequestWhaleEntity | VisitorWhaleEntity
 
 export interface PondSnapshot {
   readonly whales: readonly WhaleEntity[]
@@ -36,15 +63,20 @@ export interface LifecycleTimings {
   readonly clickGuardMs: number
   readonly feedbackHoldMs: number
   readonly externalHoldMs: number
+  readonly pettedHoldMs: number
   readonly diveDurationMs: number
   readonly refillDelayMs: number
   readonly rippleDurations: Record<RippleKind, number>
+  readonly casualVisitRangesMs: Record<CasualVisitInterval, readonly [number, number]>
 }
 
 export const DEFAULT_TIMINGS: LifecycleTimings = {
-  emergeSettleMs: 360, clickGuardMs: 180, feedbackHoldMs: 240, externalHoldMs: 130,
+  emergeSettleMs: 360, clickGuardMs: 180, feedbackHoldMs: 240, externalHoldMs: 130, pettedHoldMs: 440,
   diveDurationMs: 660, refillDelayMs: 200,
-  rippleDurations: { emerge: 540, hover: 440, tap: 380, dive: 740, wake: 420, 'inbox-zero': 980 },
+  rippleDurations: {
+    emerge: 540, hover: 440, tap: 380, pet: 460, dive: 740, 'happy-dive': 960, wake: 420, 'inbox-zero': 980,
+  },
+  casualVisitRangesMs: CASUAL_VISIT_RANGES_MS,
 }
 
 export interface SyncInput {
@@ -52,6 +84,7 @@ export interface SyncInput {
   readonly prefs: WhalePreferences
   readonly geom: PondGeometry
   readonly currentSessionId: string | undefined
+  readonly surfaceReady?: boolean
 }
 
 export interface WhaleLifecycleController {
@@ -66,27 +99,91 @@ export interface WhaleLifecycleController {
   hoverWhale(key: string): void
   canActivate(key: string): boolean
   markActivated(key: string): ActivityRow | null
+  canPet(key: string): boolean
+  petWhale(key: string): boolean
+  dismissVisitor(key: string, options?: { readonly forceUnpetted?: boolean }): void
+  summonVisitor(): void
   dismissWhale(key: string): void
   recallDismissed(): void
   dispose(): void
 }
 
-interface LiveWhale {
+export interface VisitorSignal {
+  isQueued(): boolean
+  subscribe(listener: () => void): () => void
+  request(): void
+  consume(): boolean
+  clear(): void
+  dispose(): void
+}
+
+export function createVisitorSignal(): VisitorSignal {
+  let queued = false
+  let disposed = false
+  const listeners = new Set<() => void>()
+  const emit = () => { for (const l of [...listeners]) l() }
+  return {
+    isQueued: () => queued,
+    subscribe(listener) {
+      if (disposed) return () => {}
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+    request() {
+      if (disposed || queued) return
+      queued = true
+      emit()
+    },
+    consume() {
+      if (disposed || !queued) return false
+      queued = false
+      emit()
+      return true
+    },
+    clear() {
+      if (disposed || !queued) return
+      queued = false
+      emit()
+    },
+    dispose() {
+      if (disposed) return
+      disposed = true
+      queued = false
+      listeners.clear()
+    },
+  }
+}
+
+interface LiveWhaleBase {
   readonly key: string
-  readonly sourceId: string
-  row: ActivityRow
   phase: WhalePhase
   slot: WhaleSlot
   emergedAt: number
   pinnedByUser: boolean
-  interactedViaPond: boolean
-  hadActiveDialog: boolean
-  lastActiveAt: number
   tapTick: number
   timer?: ReturnType<typeof setTimeout>
 }
 
-const isExiting = (p: WhalePhase) => p === 'feedback-ok' || p === 'feedback-reject' || p === 'feedback-external' || p === 'diving'
+interface LiveRequestWhale extends LiveWhaleBase {
+  readonly kind: 'request'
+  readonly sourceId: string
+  row: ActivityRow
+  interactedViaPond: boolean
+  hadActiveDialog: boolean
+  lastActiveAt: number
+}
+
+interface LiveVisitorWhale extends LiveWhaleBase {
+  readonly kind: 'visitor'
+  petCount: number
+  petTick: number
+  pettedOnExit: boolean
+}
+
+type LiveWhale = LiveRequestWhale | LiveVisitorWhale
+
+const isExiting = (p: WhalePhase) =>
+  p === 'feedback-ok' || p === 'feedback-reject' || p === 'feedback-external' || p === 'feedback-petted' || p === 'diving'
 
 const isEligible = (row: ActivityRow, onlyOther: boolean, currentSessionId: string | undefined): boolean =>
   row.item.urgency === 'attention' && row.item.navigation !== true
@@ -103,6 +200,7 @@ export function createWhaleLifecycle(options: {
   const t: LifecycleTimings = {
     ...DEFAULT_TIMINGS, ...options.timings,
     rippleDurations: { ...DEFAULT_TIMINGS.rippleDurations, ...options.timings?.rippleDurations },
+    casualVisitRangesMs: { ...DEFAULT_TIMINGS.casualVisitRangesMs, ...options.timings?.casualVisitRangesMs },
   }
   const onSound = options.onSound
 
@@ -121,6 +219,10 @@ export function createWhaleLifecycle(options: {
   let nextRippleId = 1
   let pointer: Point | null = null
   let refillTimer: ReturnType<typeof setTimeout> | undefined
+  let visitorTimer: ReturnType<typeof setTimeout> | undefined
+  let visitorScheduledInterval: CasualVisitInterval | null = null
+  let visitorDue = false
+  let visitorSummoned = false
   let lastSync: SyncInput | null = null
   let initialFeedSeen = false
   let disposed = false
@@ -128,10 +230,35 @@ export function createWhaleLifecycle(options: {
   let dismissedCount = 0
   let snapshot: PondSnapshot = { whales: [], ripples: [], queuedCount: 0, dismissedCount: 0 }
 
+  const toPublicEntity = (w: LiveWhale): WhaleEntity => (w.kind === 'request'
+    ? {
+        kind: 'request',
+        key: w.key,
+        sourceId: w.sourceId,
+        row: w.row,
+        phase: w.phase,
+        slot: w.slot,
+        emergedAt: w.emergedAt,
+        pinnedByUser: w.pinnedByUser,
+        interactedViaPond: w.interactedViaPond,
+        tapTick: w.tapTick,
+      }
+    : {
+        kind: 'visitor',
+        key: w.key,
+        phase: w.phase,
+        slot: w.slot,
+        emergedAt: w.emergedAt,
+        pinnedByUser: w.pinnedByUser,
+        tapTick: w.tapTick,
+        petCount: w.petCount,
+        petTick: w.petTick,
+        pettedOnExit: w.pettedOnExit,
+      })
+
   const publish = () => {
     snapshot = {
-      whales: [...whales.values()].map(({ key, sourceId, row, phase, slot, emergedAt, pinnedByUser, interactedViaPond, tapTick }) =>
-        ({ key, sourceId, row, phase, slot, emergedAt, pinnedByUser, interactedViaPond, tapTick })),
+      whales: [...whales.values()].map(toPublicEntity),
       ripples: [...ripples],
       queuedCount,
       dismissedCount,
@@ -140,7 +267,11 @@ export function createWhaleLifecycle(options: {
   }
 
   const clearTimer = (w: LiveWhale) => { if (w.timer !== undefined) { clearTimeout(w.timer); w.timer = undefined } }
-  const liveCount = () => [...whales.values()].filter(w => !isExiting(w.phase)).length
+  const clearVisitorTimer = () => {
+    if (visitorTimer !== undefined) { clearTimeout(visitorTimer); visitorTimer = undefined }
+    visitorScheduledInterval = null
+  }
+  const liveRequestCount = () => [...whales.values()].filter(w => w.kind === 'request' && !isExiting(w.phase)).length
 
   const spawnRipple = (kind: RippleKind, x: number, y: number) => {
     if (disposed) return
@@ -168,28 +299,128 @@ export function createWhaleLifecycle(options: {
     if (disposed || !whales.has(w.key)) return
     clearTimer(w)
     w.phase = 'diving'
-    const inboxZero = celebratory && w.interactedViaPond && remainingPending() === 0 && liveCount() === 0 && dismissed.size === 0
-    spawnRipple(inboxZero ? 'inbox-zero' : 'dive', w.slot.x, w.slot.y)
-    if (inboxZero) onSound?.('clear')
-    else if (playSound) onSound?.('dive')
+    if (w.kind === 'visitor' && w.pettedOnExit) {
+      spawnRipple('happy-dive', w.slot.x, w.slot.y)
+      if (playSound) onSound?.('happy-dive')
+    } else {
+      const inboxZero = w.kind === 'request' && celebratory && w.interactedViaPond
+        && remainingPending() === 0 && liveRequestCount() === 0 && dismissed.size === 0
+      spawnRipple(inboxZero ? 'inbox-zero' : 'dive', w.slot.x, w.slot.y)
+      if (inboxZero) onSound?.('clear')
+      else if (playSound) onSound?.('dive')
+    }
     w.timer = setTimeout(() => {
       w.timer = undefined
       if (disposed) return
       whales.delete(w.key)
+      if (lastSync) {
+        if (w.kind === 'request') scheduleRefill()
+        else syncVisitorSchedule(lastSync)
+      }
       publish()
-      if (lastSync) scheduleRefill()
     }, t.diveDurationMs)
     publish()
   }
 
-  const beginExit = (w: LiveWhale, phase: 'feedback-ok' | 'feedback-reject' | 'feedback-external', playSound: boolean) => {
+  const beginExit = (
+    w: LiveWhale,
+    phase: 'feedback-ok' | 'feedback-reject' | 'feedback-external' | 'feedback-petted',
+    playSound: boolean,
+  ) => {
     if (isExiting(w.phase)) return
     clearTimer(w)
     w.phase = phase
+    const holdMs = phase === 'feedback-external'
+      ? t.externalHoldMs
+      : phase === 'feedback-petted'
+        ? t.pettedHoldMs
+        : t.feedbackHoldMs
     w.timer = setTimeout(() => {
       w.timer = undefined
       startDive(w, phase !== 'feedback-external', playSound)
-    }, phase === 'feedback-external' ? t.externalHoldMs : t.feedbackHoldMs)
+    }, holdMs)
+  }
+
+  const syncVisitorSchedule = (params: SyncInput): boolean => {
+    if (disposed) return false
+    const { prefs, geom } = params
+    const surfaceReady = params.surfaceReady !== false
+    const existing = whales.get(VISITOR_WHALE_KEY)
+
+    if (!prefs.casualVisitEnabled) {
+      clearVisitorTimer()
+      visitorDue = false
+      visitorSummoned = false
+      if (existing && existing.kind === 'visitor' && !isExiting(existing.phase)) {
+        existing.pettedOnExit = false
+        beginExit(existing, 'feedback-external', false)
+        return true
+      }
+      return false
+    }
+
+    if (existing) {
+      clearVisitorTimer()
+      visitorDue = false
+      if (!isExiting(existing.phase)) visitorSummoned = false
+      return false
+    }
+
+    if (visitorDue || visitorSummoned) {
+      const cap = effectiveMaxVisible(prefs.maxVisible, geom)
+      if (!surfaceReady || (!visitorSummoned && liveRequestCount() >= cap)) {
+        clearVisitorTimer()
+        return false
+      }
+      clearVisitorTimer()
+      visitorDue = false
+      visitorSummoned = false
+      const occupied = [...whales.values()].map(w => ({ x: w.slot.x, y: w.slot.y }))
+      const slot = allocateWhaleSlot({
+        key: VISITOR_WHALE_KEY, zone: prefs.zone, geom, occupied, pointer, recent: recentSpawns, random,
+      })
+      recordSpawn(slot)
+      const entity: LiveVisitorWhale = {
+        kind: 'visitor',
+        key: VISITOR_WHALE_KEY,
+        phase: 'emerging',
+        slot,
+        emergedAt: now(),
+        pinnedByUser: false,
+        tapTick: 0,
+        petCount: 0,
+        petTick: 0,
+        pettedOnExit: false,
+      }
+      entity.timer = setTimeout(() => {
+        entity.timer = undefined
+        if (!disposed && whales.has(entity.key) && entity.phase === 'emerging') {
+          entity.phase = 'floating'
+          publish()
+        }
+      }, t.emergeSettleMs)
+      whales.set(entity.key, entity)
+      spawnRipple('emerge', slot.x, slot.y)
+      onSound?.('emerge')
+      return true
+    }
+
+    if (visitorTimer === undefined || visitorScheduledInterval !== prefs.casualVisitInterval) {
+      clearVisitorTimer()
+      visitorScheduledInterval = prefs.casualVisitInterval
+      const [minMs, maxMs] = t.casualVisitRangesMs[prefs.casualVisitInterval]
+      const raw = random()
+      const unit = Number.isFinite(raw) ? Math.max(0, Math.min(0.9999999, raw)) : 0.5
+      const delay = Math.max(0, Math.round(minMs + unit * Math.max(0, maxMs - minMs)))
+      visitorTimer = setTimeout(() => {
+        visitorTimer = undefined
+        visitorScheduledInterval = null
+        if (disposed || !lastSync?.prefs.casualVisitEnabled) return
+        visitorDue = true
+        if (syncVisitorSchedule(lastSync)) publish()
+      }, delay)
+    }
+    return false
   }
 
   const reconcile = (params: SyncInput, isInitialBatch: boolean) => {
@@ -210,7 +441,7 @@ export function createWhaleLifecycle(options: {
     }
 
     for (const w of [...whales.values()]) {
-      if (isExiting(w.phase)) continue
+      if (w.kind !== 'request' || isExiting(w.phase)) continue
       const latest = byKey.get(w.key)
       if (!latest) {
         const recentlyActive = w.interactedViaPond && (now() - w.lastActiveAt) <= 2500
@@ -237,11 +468,11 @@ export function createWhaleLifecycle(options: {
     }
 
     const cap = effectiveMaxVisible(prefs.maxVisible, geom)
-    // Trim excess non-active whales gracefully when cap shrinks (e.g. narrow resize or maxVisible lowered).
-    const liveList = [...whales.values()].filter(w => !isExiting(w.phase))
-    if (liveList.length > cap) {
-      let excess = liveList.length - cap
-      for (const w of liveList.reverse()) {
+    // Trim excess non-active request whales gracefully when cap shrinks (e.g. narrow resize or maxVisible lowered).
+    const liveRequests = [...whales.values()].filter((w): w is LiveRequestWhale => w.kind === 'request' && !isExiting(w.phase))
+    if (liveRequests.length > cap) {
+      let excess = liveRequests.length - cap
+      for (const w of liveRequests.reverse()) {
         if (excess <= 0) break
         if (w.phase === 'active') continue
         beginExit(w, 'feedback-external', false)
@@ -251,12 +482,13 @@ export function createWhaleLifecycle(options: {
     const waiting = eligible.filter(r => !dismissed.has(r.key))
     let spawned = false
     for (const row of waiting) {
-      if (whales.has(row.key) || liveCount() >= cap) continue
+      if (whales.has(row.key) || liveRequestCount() >= cap) continue
       const occupied = [...whales.values()].map(w => ({ x: w.slot.x, y: w.slot.y }))
       const slot = allocateWhaleSlot({ key: row.key, zone: prefs.zone, geom, occupied, pointer, recent: recentSpawns, random })
       recordSpawn(slot)
       const active = row.item.active === true
-      const entity: LiveWhale = {
+      const entity: LiveRequestWhale = {
+        kind: 'request',
         key: row.key, sourceId: row.sourceId, row, slot, emergedAt: now(),
         phase: active ? 'active' : 'emerging', pinnedByUser: false, interactedViaPond: false,
         hadActiveDialog: active, lastActiveAt: active ? now() : -Infinity, tapTick: 0,
@@ -275,6 +507,8 @@ export function createWhaleLifecycle(options: {
       spawned = true
     }
     if (spawned && !isInitialBatch) onSound?.('emerge')
+
+    syncVisitorSchedule(params)
 
     queuedCount = waiting.filter(r => { const w = whales.get(r.key); return !w || isExiting(w.phase) }).length
     dismissedCount = dismissed.size
@@ -341,12 +575,12 @@ export function createWhaleLifecycle(options: {
     },
     canActivate(key) {
       const w = whales.get(key)
-      return !!w && !isExiting(w.phase) && w.row.item.interactive === true
+      return !!w && w.kind === 'request' && !isExiting(w.phase) && w.row.item.interactive === true
         && !(w.phase === 'emerging' && now() - w.emergedAt < t.clickGuardMs)
     },
     markActivated(key) {
       const w = whales.get(key)
-      if (!w || isExiting(w.phase) || (w.phase === 'emerging' && now() - w.emergedAt < t.clickGuardMs)) return null
+      if (!w || w.kind !== 'request' || isExiting(w.phase) || (w.phase === 'emerging' && now() - w.emergedAt < t.clickGuardMs)) return null
       w.interactedViaPond = true
       w.tapTick += 1
       if (w.row.item.ariaHasPopup === 'dialog') { w.hadActiveDialog = true; w.lastActiveAt = now() }
@@ -355,9 +589,45 @@ export function createWhaleLifecycle(options: {
       publish()
       return w.row
     },
+    canPet(key) {
+      const w = whales.get(key)
+      return !!w && w.kind === 'visitor' && !isExiting(w.phase)
+        && !(w.phase === 'emerging' && now() - w.emergedAt < t.clickGuardMs)
+    },
+    petWhale(key) {
+      const w = whales.get(key)
+      if (disposed || !w || w.kind !== 'visitor' || isExiting(w.phase)) return false
+      if (w.phase === 'emerging' && now() - w.emergedAt < t.clickGuardMs) return false
+      w.petCount += 1
+      w.petTick += 1
+      spawnRipple('pet', w.slot.x, w.slot.y)
+      onSound?.('pet')
+      publish()
+      return true
+    },
+    dismissVisitor(key, options) {
+      const w = whales.get(key)
+      if (disposed || !w || w.kind !== 'visitor' || isExiting(w.phase)) return
+      const happy = !options?.forceUnpetted && w.petCount > 0
+      w.pettedOnExit = happy
+      beginExit(w, happy ? 'feedback-petted' : 'feedback-external', true)
+      publish()
+    },
+    summonVisitor() {
+      if (disposed) return
+      visitorSummoned = true
+      if (lastSync && syncVisitorSchedule(lastSync)) publish()
+    },
     dismissWhale(key) {
       const w = whales.get(key)
       if (disposed || !w || isExiting(w.phase)) return
+      if (w.kind === 'visitor') {
+        const happy = w.petCount > 0
+        w.pettedOnExit = happy
+        beginExit(w, happy ? 'feedback-petted' : 'feedback-external', true)
+        publish()
+        return
+      }
       dismissed.add(key)
       dismissedCount = dismissed.size
       startDive(w, false, true)
@@ -373,6 +643,7 @@ export function createWhaleLifecycle(options: {
       if (disposed) return
       disposed = true
       if (refillTimer !== undefined) { clearTimeout(refillTimer); refillTimer = undefined }
+      clearVisitorTimer()
       for (const w of whales.values()) clearTimer(w)
       whales.clear()
       for (const timer of rippleTimers.values()) clearTimeout(timer)
