@@ -2082,25 +2082,76 @@ test('phrases whale renders as a regular draggable/pettable whale in PondOverlay
     }))
   })
 
-  // Corner summon spawns a regular .dwp-whale (kind='phrases') without Activity Hub and without showing bubbles yet
+  // Corner summon spawns a regular .dwp-whale (kind='phrases') without Activity Hub; popup stays hidden and idle
   await act(async () => { summonCb?.() })
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 400)) })
   const whaleEl = mount.querySelector<HTMLElement>('.dwp-whale[data-whale-kind="phrases"]')!
   assert.ok(whaleEl, 'phrases whale mounts as a unified .dwp-whale inside PondOverlay without Activity Hub')
   assert.ok(whaleEl.querySelector('.dwp-sprite-box'), 'reuses standard whale sprite + eye blink DOM')
   assert.equal(whaleEl.querySelector('.dwp-dismiss'), null, 'no Activity Hub close button on phrases whale')
-  assert.equal(mount.querySelector('[data-dsh-whale-phrase-bubbles]'), null, 'bubbles wait for explicit hover/focus on whale')
+  const popupEl = whaleEl.querySelector<HTMLElement>('[data-dsh-whale-phrase-bubbles]')!
+  assert.ok(popupEl?.classList.contains('dwp-popup'), 'phrases popup shares the unified .dwp-popup CSS base')
+  assert.equal(whaleEl.getAttribute('data-hovered'), null)
+  assert.equal(whaleEl.getAttribute('data-focused'), null)
+  assert.equal(popupEl.getAttribute('aria-hidden'), 'true', 'popup stays hidden until hovered or keyboard-focused')
+  assert.equal(composerListeners.size, 0, 'idle phrases whale does not subscribe to composer keystrokes')
 
-  // Standard playful interactions: double-click pat works identically to casual visitor whales
   const btn = whaleEl.querySelector<HTMLButtonElement>('.dwp-btn')!
+  assert.ok((btn.compareDocumentPosition(popupEl) & dom.window.Node.DOCUMENT_POSITION_FOLLOWING) !== 0, 'whale button precedes phrase bubbles in Tab order')
+
+  // Shared CSS drives reveal, hit-testing, and phase/motion suppression identically across all popup kinds
+  const styleText = mount.querySelector('style')?.textContent ?? ''
+  assert.match(styleText, /\.dwp-popup\s*\{[^}]*pointer-events:\s*none;\s*opacity:\s*0;\s*visibility:\s*hidden/)
+  assert.match(styleText, /\.dwp-phrase-bubbles::before\s*\{[^}]*pointer-events:\s*inherit/)
+  assert.match(styleText, /\.dwp-whale:is\(\[data-phase="active"\],\s*\[data-phase="diving"\],\s*\[data-phase\^="feedback-"\],\s*\[data-dragging="true"\],\s*\[data-coasting="true"\],\s*\[data-swimming="true"\]\)\s+\.dwp-popup/)
+
+  // Mouse interaction (mousedown + dblclick pat) prevents pointer focus so bubbles close immediately on pointer leave
+  const enterWhale = () => act(async () => {
+    whaleEl.dispatchEvent(new dom.window.MouseEvent('pointerover', { bubbles: true, clientX: 500, clientY: 300 }))
+    whaleEl.dispatchEvent(new dom.window.MouseEvent('mouseover', { bubbles: true, clientX: 500, clientY: 300 }))
+  })
+  const leaveWhale = () => act(async () => {
+    whaleEl.dispatchEvent(new dom.window.MouseEvent('pointerout', { bubbles: true, clientX: 100, clientY: 100 }))
+    whaleEl.dispatchEvent(new dom.window.MouseEvent('mouseout', { bubbles: true, clientX: 100, clientY: 100 }))
+  })
+
+  await enterWhale()
+  assert.equal(whaleEl.getAttribute('data-hovered'), 'true')
+  assert.equal(popupEl.getAttribute('aria-hidden'), null)
+  assert.equal(composerListeners.size, 1, 'subscribes to composer while hovered')
+
+  const md = new dom.window.MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 })
   await act(async () => {
+    btn.dispatchEvent(md)
     btn.dispatchEvent(new dom.window.MouseEvent('dblclick', { bubbles: true, cancelable: true }))
   })
+  assert.equal(md.defaultPrevented, true, 'mouse press on whale button prevents focus lock and composer blur')
   assert.equal(whaleEl.getAttribute('data-pat-count'), '1')
   assert.equal(whaleEl.getAttribute('data-petted'), 'true')
+  assert.equal(whaleEl.getAttribute('data-focused'), null)
 
-  // Focusing/hovering the whale opens the registered circular icon bubbles popup
+  await leaveWhale()
+  assert.equal(whaleEl.getAttribute('data-hovered'), null, 'pointer leave immediately hides hover state')
+  assert.equal(whaleEl.getAttribute('data-focused'), null)
+  assert.equal(popupEl.getAttribute('aria-hidden'), 'true', 'popup hides immediately on pointer leave without lingering timer')
+  assert.equal(composerListeners.size, 0, 'unsubscribes from composer as soon as hover ends')
+
+  // Starting a pointer drag blurs any prior keyboard focus so bubbles do not pop back open after release
   await act(async () => { btn.focus() })
+  assert.equal(whaleEl.getAttribute('data-focused'), 'true')
+  const dragX = Number.parseFloat(whaleEl.style.left)
+  const dragY = Number.parseFloat(whaleEl.style.top)
+  await act(async () => {
+    btn.dispatchEvent(new dom.window.MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: dragX, clientY: dragY }))
+    btn.dispatchEvent(new dom.window.MouseEvent('pointermove', { bubbles: true, clientX: dragX + 20, clientY: dragY + 10 }))
+    btn.dispatchEvent(new dom.window.MouseEvent('pointerup', { bubbles: true, button: 0, clientX: dragX + 20, clientY: dragY + 10 }))
+  })
+  assert.equal(whaleEl.getAttribute('data-focused'), null, 'pointer drag clears prior keyboard focus')
+
+  // Focusing the whale via keyboard opens the registered circular icon bubbles popup and supports click + undo
+  await act(async () => { btn.focus() })
+  assert.equal(whaleEl.getAttribute('data-focused'), 'true')
+  assert.equal(popupEl.getAttribute('aria-hidden'), null)
   const bubbles = [...mount.querySelectorAll<HTMLButtonElement>('[data-dsh-whale-phrase-bubbles] [data-phrase-id]')]
   assert.equal(bubbles.length, 2)
   assert.equal(bubbles[0].getAttribute('data-icon'), 'sparkle')
@@ -2125,6 +2176,26 @@ test('phrases whale renders as a regular draggable/pettable whale in PondOverlay
     [...mount.querySelectorAll('[data-dsh-whale-phrase-bubbles] [data-phrase-id]')].map(b => b.getAttribute('data-phrase-id')),
     ['p1', 'p2'],
   )
+
+  // Blurring keyboard focus hides the popup and drops composer subscription
+  await act(async () => { btn.blur() })
+  assert.equal(whaleEl.getAttribute('data-focused'), null)
+  assert.equal(popupEl.getAttribute('aria-hidden'), 'true')
+  assert.equal(composerListeners.size, 0)
+
+  // Reduced-motion swim-back far from release pointer clears stale hover state
+  const prevMatchMedia = dom.window.matchMedia
+  dom.window.matchMedia = ((q: string) => ({ matches: q.includes('reduced-motion') })) as never
+  await enterWhale()
+  const curX = Number.parseFloat(whaleEl.style.left)
+  const curY = Number.parseFloat(whaleEl.style.top)
+  await act(async () => {
+    btn.dispatchEvent(new dom.window.MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: curX, clientY: curY }))
+    btn.dispatchEvent(new dom.window.MouseEvent('pointermove', { bubbles: true, clientX: 640, clientY: 690 }))
+    btn.dispatchEvent(new dom.window.MouseEvent('pointerup', { bubbles: true, button: 0, clientX: 640, clientY: 690 }))
+  })
+  dom.window.matchMedia = prevMatchMedia
+  assert.equal(whaleEl.getAttribute('data-hovered'), null, 'swim-back away from stationary release pointer clears stale hover')
 
   // Right-click dives the petted/patted phrases whale happily
   await act(async () => {
@@ -2875,19 +2946,21 @@ test('PondOverlay persists whales, scales, pets, and mid-glide drop positions ac
     } as never)
 
     let summonPhrasesCb: (() => void) | null = null
+    const phrasesStateSnap = {
+      phrases: [{ id: 'p1', icon: 'sparkle', iconPaths: ['M8 2L14 8L8 14L2 8Z'], label: 'Check', displayLabel: 'Check', text: 'Check' }],
+      handoffEnabled: true,
+    }
+    const phrasesComposerSnap = {
+      sessionId: 's1', hasDraft: false, draftRev: 1, editable: true, menuOpen: false, appliedIds: [] as readonly string[], cardElement: null,
+    }
     const phrasesService = {
       version: 1 as const,
       state: {
-        getSnapshot: () => ({
-          phrases: [{ id: 'p1', icon: 'sparkle', iconPaths: ['M8 2L14 8L8 14L2 8Z'], label: 'Check', displayLabel: 'Check', text: 'Check' }],
-          handoffEnabled: true,
-        }),
+        getSnapshot: () => phrasesStateSnap,
         subscribe: () => () => {},
       },
       composer: {
-        getSnapshot: () => ({
-          sessionId: 's1', hasDraft: false, draftRev: 1, editable: true, menuOpen: false, appliedIds: [], cardElement: null,
-        }),
+        getSnapshot: () => phrasesComposerSnap,
         subscribe: () => () => {},
       },
       applyPhrase: () => 'added' as const,

@@ -220,9 +220,7 @@ interface WhalePopupArgs<T extends WhaleEntity = WhaleEntity> {
   readonly whale: T
   readonly headRise: number
   readonly bubbleStyle: CSSProperties
-  readonly hovered: boolean
-  readonly focused: boolean
-  readonly motion: 'idle' | MotionPhase
+  readonly active: boolean
   readonly phrasesService: CompatibleQuickPhrases | null
   readonly lifecycle: WhaleLifecycleController
   readonly t: PropsLocale<typeof NS>['t']
@@ -236,7 +234,7 @@ const WHALE_POPUPS: {
     const reqItem = whale.row.item
     const subtitle = [reqItem.subtitle, reqItem.meta || (!reqItem.ariaHasPopup ? t('openSessionHint') : '')].filter(Boolean).join(' · ')
     return (
-      <div className="dwp-peek" data-below={whale.slot.y < 148 + Math.max(0, headRise) || undefined} style={bubbleStyle} aria-hidden="true">
+      <div className="dwp-popup dwp-peek" data-below={whale.slot.y < 148 + Math.max(0, headRise) || undefined} style={bubbleStyle} aria-hidden="true">
         <div className="dwp-peek-row">
           <span className="dwp-peek-kind" data-tone={reqItem.tone === 'brand' ? 'brand' : undefined}>{reqItem.kindLabel}</span>
           <bdi className="dwp-peek-title">{reqItem.title || t('pendingFallback')}</bdi>
@@ -248,19 +246,17 @@ const WHALE_POPUPS: {
   },
   visitor({ whale, headRise, bubbleStyle, t }) {
     return (
-      <div className="dwp-visitor-tip" role="tooltip" data-below={whale.slot.y < 120 + Math.max(0, headRise) || undefined} style={bubbleStyle}>
+      <div className="dwp-popup dwp-visitor-tip" role="tooltip" data-below={whale.slot.y < 120 + Math.max(0, headRise) || undefined} style={bubbleStyle}>
         {t('visitorHoverHint')}
       </div>
     )
   },
-  phrases({ whale, headRise, bubbleStyle, hovered, focused, motion, phrasesService, lifecycle, t }) {
+  phrases({ whale, headRise, bubbleStyle, active, phrasesService, lifecycle, t }) {
     if (!phrasesService) return null
-    const suppressed = motion !== 'idle' || (whale.phase !== 'emerging' && whale.phase !== 'floating')
     return (
       <PhraseThoughtBubbles
         service={phrasesService}
-        open={hovered || focused}
-        suppressed={suppressed}
+        active={active}
         below={whale.slot.y < 128 + Math.max(0, headRise)}
         style={bubbleStyle}
         onApplied={() => lifecycle.tapWhale(whale.key)}
@@ -311,6 +307,7 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, phrasesService, t, onActiv
   } | null>(null)
   const physRef = useRef<{ raf: number; state: WhaleMotionState } | null>(null)
   const pausedPosRef = useRef<Point | null>(null)
+  const releasePointerRef = useRef<Point | null>(null)
   const skipClick = useRef(false)
   const keyboard = useRef(false)
   const tapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -381,9 +378,15 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, phrasesService, t, onActiv
     motionRef.current = 'idle'
   }
 
+  const clearStaleHover = (pt: Point, refPt: Point | null = releasePointerRef.current) => {
+    releasePointerRef.current = null
+    if (refPt && Math.hypot(refPt.x - pt.x, refPt.y - pt.y) > 48) setHovered(false)
+  }
+
   const settleAt = (pt: Point, g: PondGeometry, emitWake: boolean) => {
     stopLoop()
     pausedPosRef.current = null
+    clearStaleHover(pt)
     const el = wrapRef.current
     if (el) {
       el.style.transition = 'none'
@@ -528,6 +531,7 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, phrasesService, t, onActiv
     const occupied = lifecycle.occupiedAnchors(whale.key)
     const zone = zoneRef.current
     const override = overrideRef.current
+    const releasePt = { x: e.clientX, y: e.clientY }
 
     if (!d.moved) {
       const paused = pausedPosRef.current
@@ -536,12 +540,15 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, phrasesService, t, onActiv
       if (isAllowedRestPoint(paused, g, occupied, zone, override)) {
         settleAt(paused, g, false)
       } else if (d.reduced) {
+        const target = findReturnTarget(paused, g, occupied, zone, override)
+        clearStaleHover(target, releasePt)
         clearMotionDom()
         motionRef.current = 'idle'
         setMotion('idle')
         setSwimFacing(null)
-        lifecycle.moveWhale(whale.key, findReturnTarget(paused, g, occupied, zone, override), g, false, override)
+        lifecycle.moveWhale(whale.key, target, g, false, override)
       } else {
+        releasePointerRef.current = releasePt
         const state = createDragMotion(paused, paused, performance.now())
         startSwimBack(state, g, occupied, zone, override)
         motionRef.current = 'swimming'
@@ -568,16 +575,19 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, phrasesService, t, onActiv
           void el.offsetWidth
           el.style.removeProperty('transition')
         }
+        const target = findReturnTarget(pt, g, occupied, zone, override)
+        clearStaleHover(target, releasePt)
         motionRef.current = 'idle'
         setMotion('idle')
         setSwimFacing(null)
-        lifecycle.moveWhale(whale.key, findReturnTarget(pt, g, occupied, zone, override), g, false, override)
+        lifecycle.moveWhale(whale.key, target, g, false, override)
       }
       return
     }
 
     const active = physRef.current
     if (!active) return
+    releasePointerRef.current = releasePt
     if (cancelled) {
       const pt = { x: active.state.x, y: active.state.y }
       if (isAllowedRestPoint(pt, g, occupied, zone, override)) {
@@ -641,6 +651,7 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, phrasesService, t, onActiv
       data-swimming={motion === 'swimming' || undefined}
       style={{ left: `${whale.slot.x}px`, top: `${whale.slot.y}px` }}
       onPointerEnter={(e) => {
+        releasePointerRef.current = null
         setHovered(true)
         if (motionRef.current === 'idle') lifecycle.hoverWhale(whale.key)
         if (isVisitor) {
@@ -658,6 +669,7 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, phrasesService, t, onActiv
         }
       }}
       onPointerLeave={() => {
+        releasePointerRef.current = null
         setHovered(false)
         clearIdleHintTimer()
         hoverStillRef.current = null
@@ -689,8 +701,6 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, phrasesService, t, onActiv
         }
       }}
     >
-      {renderWhalePopup({ whale, headRise, bubbleStyle, hovered, focused, motion, phrasesService, lifecycle, t })}
-
       <button
         ref={el => registerButton(whale.key, el)}
         type="button"
@@ -699,6 +709,7 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, phrasesService, t, onActiv
         aria-label={ariaLabel}
         aria-haspopup={reqItem?.ariaHasPopup}
         aria-expanded={reqItem?.ariaHasPopup ? reqItem.active === true : undefined}
+        onMouseDown={e => e.preventDefault()}
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') keyboard.current = true
           else if (isPlayful && (e.key === 'Escape' || e.key === 'Delete' || e.key === 'Backspace')) {
@@ -741,6 +752,9 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, phrasesService, t, onActiv
             markHoverActed()
             clearPendingLeftPet()
             pausedPosRef.current = null
+            releasePointerRef.current = null
+            const activeEl = document.activeElement as HTMLElement | null
+            if (activeEl && wrapRef.current?.contains(activeEl)) activeEl.blur?.()
             motionRef.current = 'dragging'
             setMotion('dragging')
             setSwimFacing(null)
@@ -848,6 +862,8 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, phrasesService, t, onActiv
           <path d="M44 34Q52 35.4 60 34" stroke="var(--dwp-shimmer)" strokeWidth=".9" strokeLinecap="round" opacity=".6" />
         </svg>
       </button>
+
+      {renderWhalePopup({ whale, headRise, bubbleStyle, active: hovered || focused, phrasesService, lifecycle, t })}
 
       {!isPlayful && (
         <button

@@ -7,7 +7,7 @@ import type { NS } from './locale.js'
 import { MAX_SHORE_BUBBLES, type CompatibleQuickPhrases } from './phrases-client.js'
 
 const POP_MS = 230
-const LEAVE_GRACE_MS = 180
+const noSubscription = () => () => {}
 const ARCH_Y: Record<number, readonly number[]> = {
   1: [-4],
   2: [-2, -8],
@@ -15,17 +15,16 @@ const ARCH_Y: Record<number, readonly number[]> = {
   4: [3, -6, -10, -3],
 }
 
-interface PhraseBubbleProps {
+export function PhraseThoughtBubbles({ service, active, below, style, onApplied, t }: {
   readonly service: CompatibleQuickPhrases
+  readonly active: boolean
   readonly below: boolean
   readonly style: CSSProperties
   readonly onApplied: () => void
   readonly t: PropsLocale<typeof NS>['t']
-}
-
-function PhraseBubbleList({ service, below, style, onApplied, t }: PhraseBubbleProps) {
-  const phraseState = useSyncExternalStore(service.state.subscribe, service.state.getSnapshot)
-  const composer = useSyncExternalStore(service.composer.subscribe, service.composer.getSnapshot)
+}) {
+  const phraseState = useSyncExternalStore(active ? service.state.subscribe : noSubscription, service.state.getSnapshot)
+  const composer = useSyncExternalStore(active ? service.composer.subscribe : noSubscription, service.composer.getSnapshot)
   const [popping, setPopping] = useState<ReadonlySet<string>>(() => new Set())
   const popTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>())
 
@@ -63,9 +62,10 @@ function PhraseBubbleList({ service, below, style, onApplied, t }: PhraseBubbleP
 
   return (
     <div
-      className="dwp-phrase-bubbles"
+      className="dwp-popup dwp-phrase-bubbles"
       role="group"
       aria-label={t('shoreAriaLabel')}
+      aria-hidden={!active || undefined}
       data-dsh-whale-phrase-bubbles=""
       data-below={below || undefined}
       style={style}
@@ -80,7 +80,7 @@ function PhraseBubbleList({ service, below, style, onApplied, t }: PhraseBubbleP
             ? `${phrase.label} · ${phrase.text}`
             : phrase.text
           return (
-            <Tooltip key={phrase.id} label={phrase.displayLabel} side={below ? 'bottom' : 'top'} delayMs={140} disabled={isPopping} portal>
+            <Tooltip key={phrase.id} label={phrase.displayLabel} side={below ? 'bottom' : 'top'} delayMs={140} disabled={!active || isPopping} portal>
               <span
                 className="dwp-phrase-slot"
                 style={{
@@ -115,19 +115,4 @@ function PhraseBubbleList({ service, below, style, onApplied, t }: PhraseBubbleP
       </span>
     </div>
   )
-}
-
-export function PhraseThoughtBubbles({ open, suppressed, ...rest }: PhraseBubbleProps & {
-  readonly open: boolean
-  readonly suppressed: boolean
-}) {
-  const [latched, setLatched] = useState(open && !suppressed)
-
-  useEffect(() => {
-    if (suppressed || open) { setLatched(!suppressed); return }
-    const timer = setTimeout(() => setLatched(false), LEAVE_GRACE_MS)
-    return () => clearTimeout(timer)
-  }, [open, suppressed])
-
-  return latched && !suppressed ? <PhraseBubbleList {...rest} /> : null
 }
