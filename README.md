@@ -35,6 +35,12 @@ Open the **Whale post** detail page in **Plugins** to customize:
   or `30–60m` to surface at random (with an inline **Say hi** button to summon one anytime); click to pet,
   double-click to pat (distinct reactions), and right-click to dive—if interacted with first,
   it dives away visibly happier; hovering still for ~2 seconds shows a minimal one-line hint.
+- **Composer-shore quick phrases** (optional companion with `@miorin/dsh-quick-phrases`):
+  when **Quick phrases** is enabled with Whale post handoff turned on, a mini whale using your chosen character
+  and sound settings peeks along the composer rim when you pause after drafting or move toward Send,
+  offering airy phrase bubbles that append or remove without stealing focus.
+  Right-click or press `Esc` to let her dive for the rest of the current draft,
+  or click the corner waterdrop anytime to summon or tuck her away.
 
 Drag any whale (> 6 px) to nudge it across the surface.
 Right-click a pending request whale or click its hover close dot to let it dive for now without rejecting

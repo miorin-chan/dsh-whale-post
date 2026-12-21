@@ -8,12 +8,14 @@ import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots
 import { IconCloseOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ActivityItem, HubBridge } from './hub-client.js'
 import type { NS } from './locale.js'
+import type { PhrasesBridge } from './phrases-client.js'
 import {
   buoyPosition, collectObservableLayoutBoxes, dragBounds, findReturnTarget,
   isAllowedRestPoint, measurePondGeometry, sameGeometry,
   type Point, type PondGeometry,
 } from './pond-layout.js'
 import type { PreferencesStore, WhalePreferences } from './preferences.js'
+import { ShoreWhale } from './shore-whale.js'
 import type { SoundEngine } from './sound.js'
 import { STICKER_WHALE_SPRITE, WHALE_GIRL_EYES, WHALE_GIRL_SPRITE } from './sprites.js'
 import { OVERLAY_STYLES } from './styles.js'
@@ -35,6 +37,7 @@ import {
 } from './whale-motion.js'
 
 const noSubscription = () => () => {}
+const NO_PHRASES_CONN = { status: 'missing' as const, service: null }
 const DRAG_THRESHOLD_PX = 6
 const LEFT_PET_DELAY_MS = 210
 const HOVER_HINT_DELAY_MS = 2000
@@ -787,17 +790,23 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, t, onActivate, onRefreshGe
   )
 }
 
-export function PondOverlay({ ctx, bridge, prefsStore, sound, visitorSignal, t, usePanelInfo }: PropsLocale<typeof NS>
+export function PondOverlay({ ctx, bridge, phrasesBridge, prefsStore, sound, visitorSignal, t, usePanelInfo }: PropsLocale<typeof NS>
   & Pick<PropsRuntime<'shell.overlay'>, 'usePanelInfo'>
   & {
     readonly ctx: Context
     readonly bridge: HubBridge
+    readonly phrasesBridge?: PhrasesBridge
     readonly prefsStore: PreferencesStore
     readonly sound: SoundEngine
     readonly visitorSignal: VisitorSignal
   }) {
   const { hub } = useSyncExternalStore(bridge.connection.subscribe, bridge.connection.getSnapshot)
+  const phrasesConn = useSyncExternalStore(
+    phrasesBridge ? phrasesBridge.connection.subscribe : noSubscription,
+    () => (phrasesBridge ? phrasesBridge.connection.getSnapshot() : NO_PHRASES_CONN),
+  )
   const inConversation = usePanelInfo((state: PanelInfo) => state.activePanelId === null)
+  const hasShoreService = inConversation && !!phrasesBridge && !!phrasesConn.service
   const lifecycle = useMemo(() => createWhaleLifecycle({
     onSound: cue => sound.play(cue, prefsStore.getSnapshot().soundEnabled),
   }), [sound, prefsStore])
@@ -820,8 +829,9 @@ export function PondOverlay({ ctx, bridge, prefsStore, sound, visitorSignal, t, 
     },
   )
   const visible = inConversation && (!!hub || visitorActiveWhenNoHub)
-  const prefs = useSyncExternalStore(visible ? prefsStore.subscribe : noSubscription,
-    () => visible ? prefsStore.getSnapshot() : null)
+  const needPrefs = visible || hasShoreService
+  const prefs = useSyncExternalStore(needPrefs ? prefsStore.subscribe : noSubscription,
+    () => needPrefs ? prefsStore.getSnapshot() : null)
 
   const pond = useSyncExternalStore(visible ? lifecycle.subscribe : noSubscription, () => {
     if (!visible) return null
@@ -945,8 +955,10 @@ export function PondOverlay({ ctx, bridge, prefsStore, sound, visitorSignal, t, 
     }
   }, [ctx, lifecycle, bridge, hub, prefsStore, sound, visitorSignal, visible])
 
-  if (!prefs || !pond || !geom) return null
-  const hasBuoy = pond.queuedCount > 0 || pond.dismissedCount > 0
+  const renderPond = !!prefs && !!pond && !!geom
+  const renderShore = !!prefs && hasShoreService && !!phrasesBridge && !!phrasesConn.service
+  if (!renderPond && !renderShore) return null
+  const hasBuoy = renderPond && (pond.queuedCount > 0 || pond.dismissedCount > 0)
 
   const registerButton = (key: string, el: HTMLButtonElement | null) => {
     if (el) buttonsRef.current.set(key, el)
@@ -971,11 +983,13 @@ export function PondOverlay({ ctx, bridge, prefsStore, sound, visitorSignal, t, 
     }, row.item)
   }
 
-  const buoy = buoyPosition(geom)
-  const buoyCount = pond.queuedCount + pond.dismissedCount
-  const buoyLabel = pond.dismissedCount > 0
-    ? `${pond.dismissedCount} ${t('buoyHidden')} · ${t('buoyRecall')}`
-    : `+${pond.queuedCount} ${t('buoyMore')} · ${t('buoyOpenHub')}`
+  const buoy = renderPond ? buoyPosition(geom) : null
+  const buoyCount = renderPond ? pond.queuedCount + pond.dismissedCount : 0
+  const buoyLabel = renderPond
+    ? (pond.dismissedCount > 0
+      ? `${pond.dismissedCount} ${t('buoyHidden')} · ${t('buoyRecall')}`
+      : `+${pond.queuedCount} ${t('buoyMore')} · ${t('buoyOpenHub')}`)
+    : ''
 
   return (
     <div className="dwp-layer" data-dsh-whale-post="">
@@ -994,35 +1008,49 @@ export function PondOverlay({ ctx, bridge, prefsStore, sound, visitorSignal, t, 
           </radialGradient>
         </defs>
       </svg>
-      <WaterRippleLayer ripples={pond.ripples} />
-      {pond.whales.map(whale => (
-        <WhaleAvatar
-          key={whale.key}
-          whale={whale}
+      {renderPond && (
+        <>
+          <WaterRippleLayer ripples={pond.ripples} />
+          {pond.whales.map(whale => (
+            <WhaleAvatar
+              key={whale.key}
+              whale={whale}
+              prefs={prefs}
+              geom={geom}
+              lifecycle={lifecycle}
+              t={t}
+              onActivate={handleActivate}
+              onRefreshGeom={() => refreshGeomRef.current()}
+              registerButton={registerButton}
+            />
+          ))}
+          {hasBuoy && buoy && (
+            <button
+              type="button"
+              className="dwp-buoy"
+              style={{ left: `${buoy.x}px`, top: `${buoy.y}px` }}
+              aria-label={buoyLabel}
+              title={buoyLabel}
+              onClick={() => {
+                if (pond.dismissedCount > 0) lifecycle.recallDismissed()
+                else if (hub && !hub.surface.getSnapshot().wide) ctx.layout.toggleSidebar()
+              }}
+            >
+              <span className="dwp-buoy-dot" aria-hidden="true" />
+              +{buoyCount}
+            </button>
+          )}
+        </>
+      )}
+      {renderShore && (
+        <ShoreWhale
+          service={phrasesConn.service}
+          bridge={phrasesBridge}
           prefs={prefs}
-          geom={geom}
-          lifecycle={lifecycle}
+          sound={sound}
+          inConversation={inConversation}
           t={t}
-          onActivate={handleActivate}
-          onRefreshGeom={() => refreshGeomRef.current()}
-          registerButton={registerButton}
         />
-      ))}
-      {hasBuoy && (
-        <button
-          type="button"
-          className="dwp-buoy"
-          style={{ left: `${buoy.x}px`, top: `${buoy.y}px` }}
-          aria-label={buoyLabel}
-          title={buoyLabel}
-          onClick={() => {
-            if (pond.dismissedCount > 0) lifecycle.recallDismissed()
-            else if (hub && !hub.surface.getSnapshot().wide) ctx.layout.toggleSidebar()
-          }}
-        >
-          <span className="dwp-buoy-dot" aria-hidden="true" />
-          +{buoyCount}
-        </button>
       )}
     </div>
   )

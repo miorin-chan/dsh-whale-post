@@ -35,6 +35,12 @@
   单击触发 `petWhale`（摸摸）、双击触发 `patWhale`（拍拍）、右键触发 `dismissVisitor`（潜下去）；
   悬停静止约 2 秒且未操作时浮出单行提示。
   详情页通过共享 `VisitorSignal` 提供行内「招呼一下」单次召唤按钮（即使周期设为 `off` 也能单次唤出）。
+- **常用附言弱连接（`quickPhrases` v1）**：通过 `ctx.inject(['quickPhrases'], ...)` 弱连接 `@miorin/dsh-quick-phrases`，
+  不在 `package.json` 声明静态依赖。
+  连接后调用 `registerPresenter` 接管边角水滴的主动唤出信号，
+  由 `createShoreWhaleController` 驱动停笔停顿（1050 ms）、指针靠近发送区（160 ms）、
+  续写柔和退回与单草稿暂藏状态机，在 `PondOverlay` 内渲染不依赖中控台的岸边迷你小鲸鱼与附言泡泡（`ShoreWhale`），
+  并沿用角色形象、眨眼与水滴音效。
 - **水滴音效**：基于标准 Web Audio API 实时合成 8 种轻音色（含摸摸、拍拍与开心潜返），首次用户手势时懒解锁，
   标签不可见或音频受限时静默跳过，停用时关闭 `AudioContext`。
 

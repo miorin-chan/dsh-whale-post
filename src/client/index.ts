@@ -7,6 +7,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import { ACTIVITY_HUB_SERVICE, createHubBridge } from './hub-client.js'
 import { LABELS, NS } from './locale.js'
+import { createPhrasesBridge, QUICK_PHRASES_SERVICE } from './phrases-client.js'
 import { createPreferencesStore } from './preferences.js'
 import { registerSettings } from './settings.js'
 import { createSoundEngine } from './sound.js'
@@ -23,9 +24,11 @@ export function apply(ctx: Context): void {
   const prefs = createPreferencesStore()
   const sound = createSoundEngine()
   const bridge = createHubBridge()
+  const phrasesBridge = createPhrasesBridge()
   const visitorSignal = createVisitorSignal()
   ctx.effect(() => () => {
     visitorSignal.dispose()
+    phrasesBridge.dispose()
     bridge.dispose()
     sound.dispose()
     prefs.dispose()
@@ -36,19 +39,26 @@ export function apply(ctx: Context): void {
   ctx.effect(() => ctx.slots.inject(OVERLAY_SLOT, () => ctx.slots.register({
     name: OVERLAY_SLOT, id: NS, order: 95, locale: NS,
   }, ({ t, usePanelInfo }) => createElement(PondOverlay, {
-    ctx, bridge, prefsStore: prefs, sound, visitorSignal, t, usePanelInfo,
+    ctx, bridge, phrasesBridge, prefsStore: prefs, sound, visitorSignal, t, usePanelInfo,
   }))), `${NS}: overlay`)
 
   ctx.inject([ACTIVITY_HUB_SERVICE] as never, (scope: Context) => {
     const candidate: unknown = scope.get(ACTIVITY_HUB_SERVICE as never)
     scope.effect(() => bridge.attach(candidate), `${NS}: hub bridge`)
   })
+
+  ctx.inject([QUICK_PHRASES_SERVICE] as never, (scope: Context) => {
+    const candidate: unknown = scope.get(QUICK_PHRASES_SERVICE as never)
+    scope.effect(() => phrasesBridge.attach(candidate), `${NS}: quick phrases bridge`)
+  })
 }
 
 export * from './hub-client.js'
 export { LABELS, NS } from './locale.js'
+export * from './phrases-client.js'
 export * from './pond-layout.js'
 export * from './preferences.js'
+export * from './shore-whale-controller.js'
 export * from './sound.js'
 export * from './whale-blink.js'
 export * from './whale-lifecycle.js'

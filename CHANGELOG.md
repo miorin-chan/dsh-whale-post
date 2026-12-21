@@ -2,6 +2,13 @@
 
 All notable changes to `@miorin/dsh-whale-post` are documented in this file.
 
+## Unreleased
+
+- Added optional companion integration with `@miorin/dsh-quick-phrases` (`quickPhrases` v1 weak runtime service):
+  when handoff is enabled, a mini composer-shore whale surfaces with airy phrase bubbles
+  after a typing pause or when approaching Send, supports manual summon/toggle from the corner waterdrop,
+  retreats when resuming typing, and suppresses auto-surfacing for the current draft on right-click or `Esc`.
+
 ## 0.1.0 - 2026-12-19
 
 - Initial release of **Whale post** (**浮鲸传信**): optional water-surface companion overlay for `@miorin/dsh-activity-hub`.
