@@ -10,7 +10,6 @@ Hover to peek, click to open the exact native Activity hub panel in place, and w
 
 ## Requirements
 
-- DeepSeek Harness `0.3.0-rc.4` or newer (`<0.3.1-0`).
 - **Activity hub** (`@miorin/dsh-activity-hub`) enabled with v1 overlay feed support.
   Without Activity hub, Whale post stays quiet and shows a setup hint on its plugin detail page.
 
