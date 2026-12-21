@@ -23,17 +23,21 @@
   以 `(retainedBy.mainView ?? 0) > 0` 识别主视图会话，避免切换会话时误响。
   当条目未提供 `sessionId` 时默认放行，确保第三方或旧版采集源不会漏报。
 - **偏好与自定义形象存储**：使用浏览器 `localStorage` 键
-  `dsh.whale-post.{skin,custom-image,zone,max-visible,sound-enabled,size-jitter,only-other-sessions,suppress-auto-expand,casual-visit}.v1`，
+  `dsh.whale-post.{skin,custom-image,zone,max-visible,sound-enabled,size-jitter,only-other-sessions,suppress-auto-expand,casual-visit,single-visitor}.v1`，
   跨标签监听 `storage` 事件。
   导入本机图片时校验白名单 MIME、文件大小与 SVG 安全规则（拒绝脚本与事件属性），保留动图 GIF 原帧，
   按需缩放静态大图，不上传网络。
-- **偶尔冒头**：默认 `off`；
-  开启后在 `createWhaleLifecycle` 内维护单只透气小鲸鱼（`kind: 'visitor'`）与随机计时器（`quick` 5–30 秒、
-  `short` 5–12 分钟、`medium` 12–30 分钟、`long` 30–60 分钟），不渲染待处理请求气泡或关闭按钮，
-  通常不占用待处理 `maxVisible` 名额或浮标计数（当 `maxVisible` 设为 `1` 时与待处理请求互斥让位），
-  不转发 `hub.activate`；仅在对话页可见且标签非隐藏时冒头，潜下去后再开始下一轮计时。
-  单击触发 `petWhale`（摸摸）、双击触发 `patWhale`（拍拍）、右键触发 `dismissVisitor`（潜下去）；
-  悬停静止约 2 秒且未操作时浮出单行提示。
+- **偶尔冒头与唯一自由冒头鲸鱼**：默认 `casualVisit = 'off'`、`singleVisitor = true`；
+  开启后在 `createWhaleLifecycle` 内维护自由冒头小鲸鱼（`kind: 'visitor'`）与随机计时器（`quick` 5–30 秒、
+  `short` 5–12 分钟、`medium` 12–30 分钟、`long` 30–60 分钟），不渲染待处理请求气泡或关闭按钮，不转发 `hub.activate`。
+  `singleVisitor = true` 时仅保留单只（`VISITOR_WHALE_KEY`），
+  通常不占用待处理 `maxVisible` 名额或浮标计数（仅 `maxVisible = 1` 时与待处理请求互斥让位），
+  潜下去后再开始下一轮计时；`singleVisitor = false` 时每次冒头分配独立键并持续计时冒出，
+  直至在场总数触及 `effectiveMaxVisible`（`unlimited` 档位实际封顶 `UNLIMITED_MAX_VISIBLE = 127`，
+  悬停或聚焦该档位通过 DSH 主题 token 提示展示文案），待处理请求优先占用名额，
+  重新开启 `singleVisitor` 或缩小上限时多余自由冒头小鲸鱼平静潜返。
+  仅在对话页可见且标签非隐藏时冒头；单击触发 `petWhale`（摸摸）、双击触发 `patWhale`（拍拍）、
+  右键触发 `dismissVisitor`（潜下去）；悬停静止约 2 秒且未操作时浮出单行提示。
   详情页通过共享 `VisitorSignal` 提供行内「招呼一下」单次召唤按钮（即使周期设为 `off` 也能单次唤出）。
 - **常用附言弱连接（`quickPhrases` v1）**：通过 `ctx.inject(['quickPhrases'], ...)` 弱连接 `@miorin/dsh-quick-phrases`，
   不在 `package.json` 声明静态依赖。

@@ -39,10 +39,11 @@ const stubPrimitives = {
   IconSparkleRegular: noopIcon,
   IconSpeakerOutlineMedium: noopIcon,
   IconUploadOutlineMedium: noopIcon,
+  IconUserOutlineMedium: noopIcon,
   IconUsersOutlineMedium: noopIcon,
-  SegmentedControl: ({ id, label, value, options, onChange }: { id: string; label: string; value: string; options: { value: string; label: string }[]; onChange: (v: string) => void }) =>
+  SegmentedControl: ({ id, label, value, options, onChange }: { id: string; label: string; value: string; options: { value: string; label: string; title?: string }[]; onChange: (v: string) => void }) =>
     React.createElement('div', { id, role: 'tablist', 'aria-label': label, 'data-value': value },
-      options.map(o => React.createElement('button', { key: o.value, type: 'button', role: 'tab', 'aria-selected': o.value === value, onClick: () => onChange(o.value) }, o.label))),
+      options.map(o => React.createElement('button', { key: o.value, id: `${id}-${o.value}`, type: 'button', role: 'tab', title: o.title, 'aria-selected': o.value === value, onClick: () => onChange(o.value) }, o.label))),
   StateDot: ({ state }: { state: string }) => React.createElement('span', { 'data-state-dot': state }),
   Switch: ({ label, checked, onChange }: { label: string; checked: boolean; onChange: (v: boolean) => void }) =>
     React.createElement('button', { type: 'button', role: 'switch', 'aria-label': label, 'aria-checked': checked, onClick: () => onChange(!checked) }),
@@ -225,17 +226,22 @@ test('preferences persist, sync across tabs, handle storage failure, and validat
   assert.equal(storage.getItem(plugin.PREF_KEYS.casualVisit), 'quick')
   assert.equal(store.set('casualVisit', 'short'), true)
   assert.equal(storage.getItem(plugin.PREF_KEYS.casualVisit), 'short')
+  assert.equal(store.getSnapshot().singleVisitor, true)
+  assert.equal(store.set('singleVisitor', false), true)
+  assert.equal(storage.getItem(plugin.PREF_KEYS.singleVisitor), '0')
 
   // Simulate cross-tab update & invalid cadence fallback
   storage.setItem(plugin.PREF_KEYS.zone, 'free')
   storage.setItem(plugin.PREF_KEYS.maxVisible, '1')
   storage.setItem(plugin.PREF_KEYS.sizeJitter, '0')
   storage.setItem(plugin.PREF_KEYS.casualVisit, 'quick')
+  storage.setItem(plugin.PREF_KEYS.singleVisitor, '1')
   for (const l of listeners) l({ key: plugin.PREF_KEYS.zone } as StorageEvent)
   assert.equal(store.getSnapshot().zone, 'free')
   assert.equal(store.getSnapshot().maxVisible, 1)
   assert.equal(store.getSnapshot().sizeJitter, false)
   assert.equal(store.getSnapshot().casualVisit, 'quick')
+  assert.equal(store.getSnapshot().singleVisitor, true)
   storage.setItem(plugin.PREF_KEYS.casualVisit, 'invalid-range')
   for (const l of listeners) l({ key: plugin.PREF_KEYS.casualVisit } as StorageEvent)
   assert.equal(store.getSnapshot().casualVisit, 'off')
@@ -325,8 +331,9 @@ test('layout respects pointer guard, inward facing, narrow cap, and resize clamp
   assert.equal(plugin.effectiveMaxVisible(1, NARROW_GEOM), 1)
   assert.equal(plugin.effectiveMaxVisible(8, WIDE_GEOM), 8)
   assert.equal(plugin.effectiveMaxVisible(8, NARROW_GEOM), 2)
-  assert.equal(plugin.effectiveMaxVisible('unlimited', WIDE_GEOM), Infinity)
-  assert.equal(plugin.effectiveMaxVisible('unlimited', NARROW_GEOM), Infinity)
+  assert.equal(plugin.UNLIMITED_MAX_VISIBLE, 127)
+  assert.equal(plugin.effectiveMaxVisible('unlimited', WIDE_GEOM), 127)
+  assert.equal(plugin.effectiveMaxVisible('unlimited', NARROW_GEOM), 127)
 
   // Expanding past fixed margin slots uses spaced grid fallback cleanly for 8 / unlimited whales
   const crowd: { x: number; y: number }[] = []
@@ -1371,6 +1378,133 @@ test('casual visitor coexists with Activity Hub request whales and cleans up cle
   assert.equal(Boolean(container.querySelector('[data-whale-kind="visitor"]')), false)
 })
 
+test('singleVisitor toggle spawns continuous visitors up to cap (including 127 for unlimited), yields to requests, trims on re-enable, and renders settings row + ∞ tooltip', async test => {
+  // 1) Pure lifecycle: continuous spawning up to cap, refill on dive, request priority, re-enable trim, and 127 cap
+  const life = plugin.createWhaleLifecycle({
+    now: () => Date.now(),
+    random: () => 0,
+    timings: { casualVisitRangesMs: { quick: [1000, 1000], short: [1000, 1000], medium: [1000, 1000], long: [1000, 1000] } },
+  })
+  test.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 })
+
+  const multiCap4 = { ...plugin.DEFAULT_PREFERENCES, casualVisit: 'quick' as const, singleVisitor: false, maxVisible: 4 as const }
+  life.sync({ feed: makeFeed([]), prefs: multiCap4, geom: WIDE_GEOM, currentSessionId: undefined, surfaceReady: true })
+  for (let i = 1; i <= 4; i++) {
+    test.mock.timers.tick(1000)
+    const visitors = life.getSnapshot().whales.filter(w => w.kind === 'visitor')
+    assert.equal(visitors.length, i, `spawns visitor ${i} of 4`)
+    assert.equal(new Set(visitors.map(v => v.key)).size, i, 'each visitor has a unique key')
+  }
+  // Stops once cap is reached even after a long idle stretch
+  test.mock.timers.tick(60_000)
+  assert.equal(life.getSnapshot().whales.filter(w => w.kind === 'visitor').length, 4)
+
+  // Dismissing one visitor lets a replacement emerge once its dive finishes
+  const firstKey = life.getSnapshot().whales[0]!.key
+  test.mock.timers.tick(400)
+  life.dismissVisitor(firstKey)
+  test.mock.timers.tick(150)
+  test.mock.timers.tick(700)
+  assert.equal(life.getSnapshot().whales.length, 3)
+  test.mock.timers.tick(1000)
+  assert.equal(life.getSnapshot().whales.length, 4)
+  test.mock.timers.tick(400)
+
+  // Pending requests take priority and trim excess visitors so total stays within maxVisible
+  life.sync({
+    feed: makeFeed([makeRow('r1'), makeRow('r2')]),
+    prefs: multiCap4, geom: WIDE_GEOM, currentSessionId: undefined, surfaceReady: true,
+  })
+  test.mock.timers.tick(150)
+  test.mock.timers.tick(700)
+  assert.equal(life.getSnapshot().whales.filter(w => w.kind === 'request').length, 2)
+  assert.equal(life.getSnapshot().whales.filter(w => w.kind === 'visitor').length, 2)
+
+  // Re-enabling singleVisitor trims multiple visitors down to 1 unique whale
+  life.sync({
+    feed: makeFeed([]),
+    prefs: { ...multiCap4, singleVisitor: true },
+    geom: WIDE_GEOM, currentSessionId: undefined, surfaceReady: true,
+  })
+  test.mock.timers.tick(150)
+  test.mock.timers.tick(700)
+  assert.equal(life.getSnapshot().whales.filter(w => w.kind === 'visitor').length, 1)
+
+  // Turning off singleVisitor while 1 visitor is floating resumes spawning; switching cadence off dives all visitors
+  life.sync({ feed: makeFeed([]), prefs: multiCap4, geom: WIDE_GEOM, currentSessionId: undefined, surfaceReady: true })
+  test.mock.timers.tick(1000)
+  test.mock.timers.tick(400)
+  assert.equal(life.getSnapshot().whales.filter(w => w.kind === 'visitor').length, 2)
+  life.sync({
+    feed: makeFeed([]),
+    prefs: { ...multiCap4, casualVisit: 'off' },
+    geom: WIDE_GEOM, currentSessionId: undefined, surfaceReady: true,
+  })
+  test.mock.timers.tick(150)
+  test.mock.timers.tick(700)
+  assert.equal(life.getSnapshot().whales.length, 0)
+
+  // Manual summons with singleVisitor=false & cadence='off' stack up to cap without queuing stale extras
+  const offMulti2 = { ...plugin.DEFAULT_PREFERENCES, casualVisit: 'off' as const, singleVisitor: false, maxVisible: 2 as const }
+  life.sync({ feed: makeFeed([]), prefs: offMulti2, geom: WIDE_GEOM, currentSessionId: undefined, surfaceReady: true })
+  life.summonVisitor()
+  life.summonVisitor()
+  life.summonVisitor() // already at cap: dropped cleanly
+  test.mock.timers.tick(400)
+  assert.equal(life.getSnapshot().whales.length, 2)
+  life.dismissVisitor(life.getSnapshot().whales[0]!.key)
+  test.mock.timers.tick(150)
+  test.mock.timers.tick(700)
+  assert.equal(life.getSnapshot().whales.length, 1, 'no stale summon surfaces after dismissing one at cap')
+  life.dismissVisitor(life.getSnapshot().whales[0]!.key)
+  test.mock.timers.tick(150)
+  test.mock.timers.tick(700)
+
+  // 'unlimited' actually caps at 127 whales
+  const unlimitedMulti = { ...plugin.DEFAULT_PREFERENCES, casualVisit: 'quick' as const, singleVisitor: false, maxVisible: 'unlimited' as const }
+  life.sync({ feed: makeFeed([]), prefs: unlimitedMulti, geom: WIDE_GEOM, currentSessionId: undefined, surfaceReady: true })
+  for (let i = 0; i < 135; i++) test.mock.timers.tick(1000)
+  assert.equal(life.getSnapshot().whales.filter(w => w.kind === 'visitor').length, 127)
+  life.dispose()
+  test.mock.timers.reset()
+
+  // 2) React UI: singleVisitor switch sits directly under casualVisit, toggles multi-spawning, and ∞ tab exposes the 127 tooltip
+  const { container, render, tick } = mountPond(test)
+  await render(null)
+  const rows = [...container.querySelectorAll<HTMLElement>('.knobs-row')]
+  const casualIdx = rows.findIndex(el => el.hasAttribute('data-dsh-whale-casual-visit'))
+  const singleIdx = rows.findIndex(el => el.hasAttribute('data-dsh-whale-single-visitor'))
+  assert.ok(casualIdx >= 0 && singleIdx === casualIdx + 1, 'singleVisitor sits directly below casualVisit')
+  const singleSwitch = container.querySelector<HTMLButtonElement>('[data-dsh-whale-single-visitor] [role="switch"]')!
+  assert.equal(singleSwitch.getAttribute('aria-checked'), 'true', 'singleVisitor defaults to on')
+
+  // Verify ∞ tooltip custom property, zh wording, absence of conflicting native title, and scoped CSS rule
+  assert.equal(plugin.LABELS.zh.maxUnlimitedTooltip, '骗你的，只是 127 而已')
+  const maxRow = container.querySelector<HTMLElement>('[data-dsh-whale-max]')!
+  assert.equal(maxRow.style.getPropertyValue('--dwp-unlimited-tip'), JSON.stringify(plugin.LABELS.en.maxUnlimitedTooltip))
+  const unlimitedTab = maxRow.querySelector<HTMLButtonElement>('[role="tab"][id$="-unlimited"]')!
+  assert.ok(unlimitedTab && unlimitedTab.textContent === '∞')
+  assert.equal(unlimitedTab.getAttribute('title'), null, 'no native title to clash with styled tooltip')
+  const settingsCss = container.querySelector('[data-knobs-scope] style')?.textContent ?? ''
+  assert.match(settingsCss, /\[data-dsh-whale-max\] \[role="tab"\]\[id\$="-unlimited"\]::after/)
+  assert.match(settingsCss, /content:\s*var\(--dwp-unlimited-tip\)/)
+
+  // Turn singleVisitor off + select 5-30s cadence -> multiple visitors surface on conversation page; re-enabling trims back to 1
+  await act(async () => { singleSwitch.click() })
+  assert.equal(singleSwitch.getAttribute('aria-checked'), 'false')
+  await act(async () => {
+    container.querySelectorAll<HTMLButtonElement>('[data-dsh-whale-casual-visit] [role="tab"]')[1]!.click()
+  })
+  await tick(30_000 + 50)
+  await tick(30_000 + 50)
+  await tick(400)
+  assert.ok(container.querySelectorAll('[data-whale-kind="visitor"]').length >= 2)
+  await act(async () => { singleSwitch.click() })
+  await tick(150)
+  await tick(700)
+  assert.equal(container.querySelectorAll('[data-whale-kind="visitor"]').length, 1)
+})
+
 test('eye blink controller steps open→half→closed→half→open, supports occasional double-blink & rare happy squint, and respects hidden/reduced-motion', test => {
   test.mock.timers.enable({ apis: ['setTimeout'], now: 1000 })
   const seen: string[] = []
@@ -1836,3 +1970,4 @@ test('shore whale stays on duty in PondOverlay without Activity Hub, opens circu
   await act(async () => { root.unmount() })
   for (const d of disposers.reverse()) d()
 })
+

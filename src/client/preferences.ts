@@ -24,6 +24,7 @@ export interface WhalePreferences {
   readonly onlyOtherSessions: boolean
   readonly suppressAutoExpand: boolean
   readonly casualVisit: CasualVisitCadence
+  readonly singleVisitor: boolean
 }
 
 export type PreferenceKey = keyof WhalePreferences
@@ -40,6 +41,7 @@ export const PREF_KEYS: Record<PreferenceKey, string> = {
   onlyOtherSessions: 'dsh.whale-post.only-other-sessions.v1',
   suppressAutoExpand: 'dsh.whale-post.suppress-auto-expand.v1',
   casualVisit: 'dsh.whale-post.casual-visit.v1',
+  singleVisitor: 'dsh.whale-post.single-visitor.v1',
 }
 
 export const DEFAULT_PREFERENCES: WhalePreferences = {
@@ -52,6 +54,7 @@ export const DEFAULT_PREFERENCES: WhalePreferences = {
   onlyOtherSessions: false,
   suppressAutoExpand: true,
   casualVisit: 'off',
+  singleVisitor: true,
 }
 
 const MIME_BY_EXT: Record<string, string> = {
@@ -171,6 +174,7 @@ function readAll(storage: Storage | null): WhalePreferences {
     casualVisit: casualVisitRaw === 'quick' || casualVisitRaw === 'short' || casualVisitRaw === 'medium' || casualVisitRaw === 'long' || casualVisitRaw === 'off'
       ? casualVisitRaw
       : DEFAULT_PREFERENCES.casualVisit,
+    singleVisitor: bool(PREF_KEYS.singleVisitor, DEFAULT_PREFERENCES.singleVisitor),
   }
 }
 

@@ -6,8 +6,8 @@ import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
 import {
   Button, IconCheckOutlineRegular, IconClockOutlineMedium, IconEyeOutlineMedium, IconFullscreenOutlineMedium,
   IconLayersOutlineMedium, IconPanelLeftOutlineMedium, IconPlayOutlineRegular, IconRefreshOutlineRegular,
-  IconSparkleMedium, IconSparkleRegular, IconSpeakerOutlineMedium, IconUploadOutlineMedium, IconUsersOutlineMedium,
-  SegmentedControl, StateDot, Switch,
+  IconSparkleMedium, IconSparkleRegular, IconSpeakerOutlineMedium, IconUploadOutlineMedium, IconUserOutlineMedium,
+  IconUsersOutlineMedium, SegmentedControl, StateDot, Switch,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import { KnobRow, KnobsPanel } from '@miorin/dsh-plugin-knobs-ui'
@@ -35,6 +35,12 @@ const SIMPLE_SWITCHES = [
   { key: 'onlyOtherSessions', hint: 'onlyOtherSessionsHint', Icon: IconUsersOutlineMedium, marker: 'other-sessions' },
   { key: 'suppressAutoExpand', hint: 'suppressAutoExpandHint', Icon: IconPanelLeftOutlineMedium, marker: 'quiet-sidebar' },
 ] as const
+
+const SINGLE_VISITOR_SWITCH = {
+  key: 'singleVisitor', hint: 'singleVisitorHint', Icon: IconUserOutlineMedium, marker: 'single-visitor',
+} as const
+
+type ToggleSpec = (typeof SIMPLE_SWITCHES)[number] | typeof SINGLE_VISITOR_SWITCH
 
 export function WhaleSettings({ t, bridge, store, sound, visitorSignal }: PropsLocale<typeof NS> & {
   readonly bridge: HubBridge
@@ -74,6 +80,24 @@ export function WhaleSettings({ t, bridge, store, sound, visitorSignal }: PropsL
       : prefs.skin === 'custom' && !prefs.customImage
         ? { id: `${id}-skin-err`, text: t('customImageFallback'), tone: 'status' as const }
         : undefined
+
+  const renderSwitch = ({ key, hint, Icon, marker }: ToggleSpec) => {
+    const title = t(key)
+    const descId = `${id}-${key}`
+    return (
+      <KnobRow
+        key={key}
+        {...{ [`data-dsh-whale-${marker}`]: '' }}
+        icon={<Icon size={16} />}
+        title={title}
+        onTitleClick={() => save(key, !prefs[key])}
+        description={t(hint)}
+        descriptionId={descId}
+        feedback={failedKey === key ? { text: t('saveFailed'), tone: 'alert' } : undefined}
+        control={<Switch label={`${heading} · ${title}`} checked={prefs[key]} onChange={next => save(key, next)} describedBy={descId} />}
+      />
+    )
+  }
 
   return (
     <KnobsPanel scope={PACKAGE_NAME} heading={heading} styles={SETTINGS_EXTRA_STYLES}>
@@ -156,6 +180,7 @@ export function WhaleSettings({ t, bridge, store, sound, visitorSignal }: PropsL
 
       <KnobRow
         data-dsh-whale-max=""
+        style={{ ['--dwp-unlimited-tip' as string]: JSON.stringify(t('maxUnlimitedTooltip')) }}
         icon={<IconEyeOutlineMedium size={16} />}
         title={t('maxVisible')}
         description={t('maxVisibleHint')}
@@ -173,7 +198,7 @@ export function WhaleSettings({ t, bridge, store, sound, visitorSignal }: PropsL
               { value: '4', label: '4' },
               { value: '6', label: '6' },
               { value: '8', label: '8' },
-              { value: 'unlimited', label: '∞', title: t('maxUnlimited') },
+              { value: 'unlimited', label: '∞' },
             ]}
           />
         }
@@ -197,23 +222,7 @@ export function WhaleSettings({ t, bridge, store, sound, visitorSignal }: PropsL
         }
       />
 
-      {SIMPLE_SWITCHES.map(({ key, hint, Icon, marker }) => {
-        const title = t(key)
-        const descId = `${id}-${key}`
-        return (
-          <KnobRow
-            key={key}
-            {...{ [`data-dsh-whale-${marker}`]: '' }}
-            icon={<Icon size={16} />}
-            title={title}
-            onTitleClick={() => save(key, !prefs[key])}
-            description={t(hint)}
-            descriptionId={descId}
-            feedback={failedKey === key ? { text: t('saveFailed'), tone: 'alert' } : undefined}
-            control={<Switch label={`${heading} · ${title}`} checked={prefs[key]} onChange={next => save(key, next)} describedBy={descId} />}
-          />
-        )
-      })}
+      {SIMPLE_SWITCHES.map(renderSwitch)}
 
       <KnobRow
         data-dsh-whale-casual-visit=""
@@ -253,6 +262,8 @@ export function WhaleSettings({ t, bridge, store, sound, visitorSignal }: PropsL
           </div>
         }
       />
+
+      {renderSwitch(SINGLE_VISITOR_SWITCH)}
     </KnobsPanel>
   )
 }

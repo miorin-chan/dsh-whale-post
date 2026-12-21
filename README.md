@@ -23,8 +23,9 @@ Open the **Whale post** detail page in **Plugins** to customize:
 - **Water zone**: **Margin** (empty strips beside the conversation, default), **Free** (anywhere safe on screen),
   or **Dock** (bottom-right waterline).
 - **Simultaneous whales**: cap visible whales at `1`, `2`, `4` (default), `6`, `8`,
-  or `∞` (unlimited; choosing `1` also keeps casual visitors from coexisting with pending requests,
-  and numeric caps stay at `2` max on narrow viewports); extra requests queue in FIFO order behind a bottom-right buoy.
+  or `∞` (with a playful tooltip revealing its actual cap of `127`; choosing `1` also keeps casual visitors
+  from coexisting with pending requests, and numeric caps stay at `2` max on narrow viewports);
+  extra requests queue in FIFO order behind a bottom-right buoy.
 - **Waterdrop sound**: synthesized Web Audio cues on breach, tap, dive, and Inbox Zero (on by default,
   with an inline **Test** button).
 - **Subtle size variation** (off by default): vary each surfacing whale’s size slightly (`±8%`)
@@ -35,6 +36,9 @@ Open the **Whale post** detail page in **Plugins** to customize:
   or `30–60m` to surface at random (with an inline **Say hi** button to summon one anytime); click to pet,
   double-click to pat (distinct reactions), and right-click to dive—if interacted with first,
   it dives away visibly happier; hovering still for ~2 seconds shows a minimal one-line hint.
+- **Single visiting whale** (on by default, directly below **Occasional visits**):
+  keeps at most one casual whale above the surface at once; turn it off to let casual whales keep surfacing
+  until reaching the simultaneous cap.
 - **On-duty quick-phrases whale** (optional companion with `@miorin/dsh-quick-phrases`):
   when **Quick phrases** is enabled with Whale post handoff turned on,
   grazing the glowing upper-right composer corner summons a mini whale using your chosen character and sound settings.

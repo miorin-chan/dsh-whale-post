@@ -231,6 +231,7 @@ export function createWhaleLifecycle(options: {
   const rollScale = () => Number((1 + (randomUnit() * 2 - 1) * WHALE_SIZE_JITTER).toFixed(3))
 
   let nextRippleId = 1
+  let nextVisitorSeq = 1
   let pointer: Point | null = null
   let refillTimer: ReturnType<typeof setTimeout> | undefined
   let visitorTimer: ReturnType<typeof setTimeout> | undefined
@@ -364,55 +365,60 @@ export function createWhaleLifecycle(options: {
     if (disposed) return false
     const { prefs, geom } = params
     const cadence = prefs.casualVisit
+    const single = prefs.singleVisitor
     const switchedOff = cadence === 'off' && lastCadence !== 'off'
     lastCadence = cadence
     const surfaceReady = params.surfaceReady !== false
-    const existing = whales.get(VISITOR_WHALE_KEY)
+    const cap = effectiveMaxVisible(prefs.maxVisible, geom)
+    const requests = liveRequestCount()
+    const visitors = [...whales.values()].filter((w): w is LiveVisitorWhale => w.kind === 'visitor')
+    const liveVisitors = visitors.filter(w => !isExiting(w.phase))
+
+    const diveVisitors = (list: readonly LiveVisitorWhale[]) => {
+      for (const v of list) { v.pettedOnExit = false; beginExit(v, 'feedback-external', false) }
+      return list.length > 0
+    }
 
     if (switchedOff) {
       clearVisitorTimer()
       visitorDue = false
       visitorSummoned = false
-      if (existing && existing.kind === 'visitor' && !isExiting(existing.phase)) {
-        existing.pettedOnExit = false
-        beginExit(existing, 'feedback-external', false)
-        return true
-      }
-      return false
+      return diveVisitors(liveVisitors)
     }
 
-    const cap = effectiveMaxVisible(prefs.maxVisible, geom)
+    const keepLimit = single
+      ? (cap === 1 && requests > 0 ? 0 : 1)
+      : Math.max(0, cap - requests)
 
-    if (existing) {
+    let changed = liveVisitors.length > keepLimit && diveVisitors(liveVisitors.slice(keepLimit).reverse())
+
+    let visitorCount = visitors.length
+    if (visitorCount >= keepLimit) {
       clearVisitorTimer()
       visitorDue = false
-      if (!isExiting(existing.phase)) {
-        visitorSummoned = false
-        if (cap === 1 && existing.kind === 'visitor' && liveRequestCount() > 0) {
-          existing.pettedOnExit = false
-          beginExit(existing, 'feedback-external', false)
-          return true
-        }
-      }
-      return false
+      if (liveVisitors.length >= keepLimit && liveVisitors.length > 0) visitorSummoned = false
+      return changed
     }
 
     if (visitorSummoned || (cadence !== 'off' && visitorDue)) {
-      if (!surfaceReady || (liveRequestCount() >= cap && (cap === 1 || !visitorSummoned))) {
+      if (!surfaceReady || (single && requests >= cap && !visitorSummoned)) {
         clearVisitorTimer()
-        return false
+        return changed
       }
       clearVisitorTimer()
       visitorDue = false
       visitorSummoned = false
+      const key = single && !whales.has(VISITOR_WHALE_KEY)
+        ? VISITOR_WHALE_KEY
+        : `${VISITOR_WHALE_KEY}:${nextVisitorSeq++}`
       const occupied = [...whales.values()].map(w => ({ x: w.slot.x, y: w.slot.y }))
       const slot = allocateWhaleSlot({
-        key: VISITOR_WHALE_KEY, zone: prefs.zone, geom, occupied, pointer, recent: recentSpawns, random,
+        key, zone: prefs.zone, geom, occupied, pointer, recent: recentSpawns, random,
       })
       recordSpawn(slot)
       const entity: LiveVisitorWhale = {
         kind: 'visitor',
-        key: VISITOR_WHALE_KEY,
+        key,
         phase: 'emerging',
         slot,
         scale: prefs.sizeJitter ? rollScale() : 1,
@@ -435,13 +441,14 @@ export function createWhaleLifecycle(options: {
       whales.set(entity.key, entity)
       spawnRipple('emerge', slot.x, slot.y)
       onSound?.('emerge')
-      return true
+      visitorCount += 1
+      changed = true
     }
 
-    if (cadence === 'off') {
+    if (cadence === 'off' || visitorCount >= keepLimit) {
       clearVisitorTimer()
       visitorDue = false
-      return false
+      return changed
     }
 
     if (visitorTimer === undefined || visitorScheduledCadence !== cadence) {
@@ -457,7 +464,7 @@ export function createWhaleLifecycle(options: {
         if (syncVisitorSchedule(lastSync)) publish()
       }, delay)
     }
-    return false
+    return changed
   }
 
   const reconcile = (params: SyncInput, isInitialBatch: boolean) => {
