@@ -70,6 +70,9 @@
   连接后调用 `registerPresenter` 接收发光圆角信号，
   直接转发到 `lifecycle.summonVisitor(hint)` 并返回布尔结果（仅当全池被展开弹窗锁定时返回 `false`，
   交由常用附言临时回落为独立圆泡）；
+  左键圆角经 `onDismiss` 转发到 `lifecycle.dismissVisitorNear(hint)`，
+  按与召唤相同的落点判定找到角落旁的普通小鲸鱼并潜走，没有时返回 `false`，由常用附言改为召唤；
+  仍在 `emerging` 的小鲸鱼视为刚被移入动作唤出，不会被同一下点击带走；
   视图层在 `PondOverlay` 可见时订阅 `phrasesService.state` 派生 `activePhrasesService`（不订阅击键），
   于 `WHALE_POPUPS.visitor` 中在启用转交且有附言时为**任意**普通小鲸鱼渲染 `PhraseThoughtBubbles`（与 `.dwp-peek`、
   `.dwp-visitor-tip` 共用 `.dwp-popup` CSS 规则），

@@ -35,7 +35,7 @@ export interface CompatibleQuickPhrases {
   readonly composer: ReadableSource<ActiveComposerSnapshot>
   applyPhrase(phraseId: string): 'added' | 'noop'
   openManager(options?: { readonly start?: 'list' | 'add' }): void
-  registerPresenter(presenter: { readonly id: string; onSummon(): boolean | void }): () => void
+  registerPresenter(presenter: { readonly id: string; onSummon(): boolean | void; onDismiss?(): boolean }): () => void
 }
 
 export type PhrasesStatus = 'missing' | 'upgrade' | 'connected'
@@ -48,6 +48,7 @@ export interface PhrasesBridge {
   readonly connection: ReadableSource<PhrasesConnection>
   attach(candidate: unknown): () => void
   onSummon(listener: () => boolean | void): () => void
+  onDismiss(listener: () => boolean): () => void
   dispose(): void
 }
 
@@ -69,6 +70,7 @@ export function createPhrasesBridge(): PhrasesBridge {
   let unregisterPresenter: (() => void) | null = null
   const listeners = new Set<() => void>()
   const summonListeners = new Set<() => boolean | void>()
+  const dismissListeners = new Set<() => boolean>()
 
   const emit = (next: PhrasesConnection) => {
     if (state.status === next.status && state.service === next.service) return
@@ -91,6 +93,7 @@ export function createPhrasesBridge(): PhrasesBridge {
   return {
     connection: { getSnapshot: () => state, subscribe: subscribeSet(listeners) },
     onSummon: subscribeSet(summonListeners),
+    onDismiss: subscribeSet(dismissListeners),
     attach(candidate) {
       if (disposed) return () => {}
       const id = ++token
@@ -102,6 +105,11 @@ export function createPhrasesBridge(): PhrasesBridge {
             if (disposed || summonListeners.size === 0) return false
             let handled = false
             for (const listener of [...summonListeners]) if (listener() !== false) handled = true
+            return handled
+          },
+          onDismiss() {
+            let handled = false
+            for (const listener of [...dismissListeners]) if (listener()) handled = true
             return handled
           },
         })
@@ -123,6 +131,7 @@ export function createPhrasesBridge(): PhrasesBridge {
       state = { status: 'missing', service: null }
       listeners.clear()
       summonListeners.clear()
+      dismissListeners.clear()
     },
   }
 }

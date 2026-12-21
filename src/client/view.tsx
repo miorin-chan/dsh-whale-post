@@ -1077,19 +1077,26 @@ export function PondOverlay({ ctx, bridge, phrasesBridge, prefsStore, pondStorag
     // While visible the React preference subscription already requests a sync.
     const stopPrefs = visible ? undefined : prefsStore.subscribe(schedule)
     const stopSummon = visitorSignal.subscribe(schedule)
-    const stopPhrasesSummon = phrasesBridge?.onSummon(() => {
+    /** Refresh the pond for a corner signal; false while the phrases handoff cannot act on this page. */
+    const syncForCorner = (): boolean => {
       const phrasesSnap = phrasesService?.state.getSnapshot()
       if (!active || !inConversation || (typeof document !== 'undefined' && document.hidden)
         || !phrasesSnap?.handoffEnabled || phrasesSnap.phrases.length === 0) return false
       layoutDirty = true
       sync(true)
+      return true
+    }
+    const cornerHint = (): Point | undefined => {
       const card = phrasesService?.composer.getSnapshot().cardElement
-      let hint: Point | undefined
-      if (card && card.isConnected) {
-        const r = card.getBoundingClientRect()
-        if (r.width >= 120 && r.height >= 24) hint = { x: r.right + 28, y: r.top - 22 }
-      }
-      return lifecycle.summonVisitor(hint)
+      if (!card?.isConnected) return undefined
+      const r = card.getBoundingClientRect()
+      return r.width >= 120 && r.height >= 24 ? { x: r.right + 28, y: r.top - 22 } : undefined
+    }
+    const stopPhrasesSummon = phrasesBridge?.onSummon(() => syncForCorner() && lifecycle.summonVisitor(cornerHint()))
+    const stopPhrasesDismiss = phrasesBridge?.onDismiss(() => {
+      if (!syncForCorner()) return false
+      const hint = cornerHint()
+      return hint !== undefined && lifecycle.dismissVisitorNear(hint)
     })
     const onPointer = (e: PointerEvent) => lifecycle.setPointer({ x: e.clientX, y: e.clientY })
     const onGesture = () => sound.unlock()
@@ -1109,6 +1116,7 @@ export function PondOverlay({ ctx, bridge, phrasesBridge, prefsStore, pondStorag
       stopPrefs?.()
       stopSummon()
       stopPhrasesSummon?.()
+      stopPhrasesDismiss?.()
       window.removeEventListener('resize', updateGeom)
       window.removeEventListener('pointermove', onPointer)
       window.removeEventListener('pointerdown', onGesture)

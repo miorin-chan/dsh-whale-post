@@ -1904,6 +1904,43 @@ test('sizeJitter rolls independent ±18% scale and ±20% repulsion spacing, and 
   assert.equal(dismiss().style.getPropertyValue('--dwp-side-expand'), '')
 })
 
+test('corner dismiss dives only the visitor resting by the corner, and spares one still surfacing', test => {
+  test.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 10_000 })
+  const life = plugin.createWhaleLifecycle({ now: () => Date.now(), random: () => 0.4 })
+  const hint = { x: 1320, y: 620 }
+  const prefs = { ...plugin.DEFAULT_PREFERENCES, casualVisit: 'off' as const, singleVisitor: true, maxVisible: 2 as const }
+  const row = makeRow('r1')
+  assert.equal(life.dismissVisitorNear(hint), false, 'nothing to dismiss before the first sync')
+  life.sync({ feed: null, prefs, geom: WIDE_GEOM, currentSessionId: undefined, surfaceReady: true })
+  assert.equal(life.dismissVisitorNear(hint), false, 'nothing to dismiss on an empty pond')
+
+  life.summonVisitor(hint)
+  const key = life.getSnapshot().whales[0]!.key
+  assert.equal(life.dismissVisitorNear(hint), true)
+  assert.equal(life.getSnapshot().whales[0]?.phase, 'emerging', 'the click behind the hover keeps the fresh whale')
+  test.mock.timers.tick(plugin.DEFAULT_TIMINGS.emergeSettleMs + 20)
+
+  const cornerSpot = life.getSnapshot().whales[0]!.slot
+  life.moveWhale(key, { x: 340, y: 220 }, WIDE_GEOM, false)
+  assert.equal(life.dismissVisitorNear(hint), false, 'a whale dragged elsewhere is left alone')
+  assert.equal(life.getSnapshot().whales[0]?.phase, 'floating')
+
+  life.moveWhale(key, cornerSpot, WIDE_GEOM, false)
+  assert.equal(life.dismissVisitorNear(hint), true)
+  assert.equal(life.getSnapshot().whales[0]?.phase, 'feedback-external')
+  assert.equal(life.dismissVisitorNear(hint), false, 'a diving whale no longer counts')
+  test.mock.timers.tick(plugin.DEFAULT_TIMINGS.externalHoldMs + 10)
+  test.mock.timers.tick(plugin.DEFAULT_TIMINGS.diveDurationMs + 10)
+  assert.equal(life.getSnapshot().whales.length, 0)
+
+  life.sync({ feed: makeFeed([row]), prefs, geom: WIDE_GEOM, currentSessionId: undefined, surfaceReady: true })
+  test.mock.timers.tick(400)
+  life.moveWhale(row.key, cornerSpot, WIDE_GEOM, false)
+  assert.equal(life.dismissVisitorNear(hint), false, 'a pending request by the corner is never sent away')
+  assert.equal(life.getSnapshot().whales[0]?.phase, 'floating')
+  life.dispose()
+})
+
 test('phrases bridge validates quickPhrases v1, registers presenter, and forwards summon', () => {
   const bridge = plugin.createPhrasesBridge()
   assert.equal(bridge.connection.getSnapshot().status, 'missing')
@@ -1915,6 +1952,7 @@ test('phrases bridge validates quickPhrases v1, registers presenter, and forward
 
   let presenterRegistered = false
   let triggerSummon: (() => boolean | void) | null = null
+  let triggerDismiss: (() => boolean) | undefined
   const fakeService = {
     version: 1 as const,
     state: {
@@ -1930,9 +1968,10 @@ test('phrases bridge validates quickPhrases v1, registers presenter, and forward
     },
     applyPhrase: () => 'noop' as const,
     openManager: () => {},
-    registerPresenter(delegate: { readonly id: string; onSummon(): boolean | void }) {
+    registerPresenter(delegate: { readonly id: string; onSummon(): boolean | void; onDismiss?(): boolean }) {
       presenterRegistered = delegate.id === 'dsh-whale-post'
       triggerSummon = delegate.onSummon
+      triggerDismiss = delegate.onDismiss
       return () => { presenterRegistered = false; triggerSummon = null }
     },
   }
@@ -1951,6 +1990,14 @@ test('phrases bridge validates quickPhrases v1, registers presenter, and forward
 
   unsubSummon()
   assert.equal(triggerSummon?.(), false, 'returns false when no summon listeners are attached')
+
+  assert.equal(triggerDismiss?.(), false, 'nothing to put away without dismiss listeners')
+  let near = true
+  const unsubDismiss = bridge.onDismiss(() => near)
+  assert.equal(triggerDismiss?.(), true)
+  near = false
+  assert.equal(triggerDismiss?.(), false, 'forwards false when no whale rests by the corner')
+  unsubDismiss()
   releaseValid()
   assert.equal(presenterRegistered, false)
   assert.equal(bridge.connection.getSnapshot().status, 'missing')

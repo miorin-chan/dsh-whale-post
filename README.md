@@ -49,7 +49,7 @@ Open the **Whale post** detail page in **Plugins** to customize:
   under the exact same simultaneous cap and single-whale rules—if normal whales are already at quota,
   one distant whale dives first; if the pond is filled with pending requests,
   the lowest-priority tail request steps back into the FIFO queue
-  and automatically returns once you right-click the summoned whale away.
+  and automatically returns once you left-click the corner or right-click the summoned whale to send her under.
   Hovering any normal whale on screen blooms your remaining 1–4 circular icon bubbles to pop onto the end
   of your draft without stealing focus.
 

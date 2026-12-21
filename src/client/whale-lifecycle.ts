@@ -117,6 +117,8 @@ export interface WhaleLifecycleController {
   petWhale(key: string): boolean
   patWhale(key: string): boolean
   summonVisitor(hint?: Point): boolean
+  /** Dive the visitor resting where `summonVisitor(hint)` would put one; returns false when none is there. */
+  dismissVisitorNear(hint: Point): boolean
   dismissWhale(key: string): void
   recallDismissed(): void
   dispose(): void
@@ -528,17 +530,22 @@ export function createWhaleLifecycle(options: {
     onSound?.('emerge')
   }
 
+  const visitorNear = (hint: Point, { prefs, geom }: SyncInput): LiveVisitorWhale | null => {
+    let nearest: LiveVisitorWhale | null = null
+    let bestDist = Infinity
+    for (const w of whales.values()) {
+      if (w.kind !== 'visitor' || !isLive(w)) continue
+      const target = findReturnTarget(hint, geom, liveOccupied(w.key), prefs.zone, false, w.spacing)
+      const dist = Math.hypot(w.slot.x - target.x, w.slot.y - target.y)
+      if (dist <= MIN_WHALE_SPACING && dist < bestDist) { nearest = w; bestDist = dist }
+    }
+    return nearest
+  }
+
   const summonNow = (hint: Point | null, params: SyncInput): boolean => {
     const { prefs, geom } = params
     if (hint) {
-      let nearest: LiveVisitorWhale | null = null
-      let bestDist = Infinity
-      for (const w of whales.values()) {
-        if (w.kind !== 'visitor' || !isLive(w)) continue
-        const target = findReturnTarget(hint, geom, liveOccupied(w.key), prefs.zone, false, w.spacing)
-        const dist = Math.hypot(w.slot.x - target.x, w.slot.y - target.y)
-        if (dist <= MIN_WHALE_SPACING && dist < bestDist) { nearest = w; bestDist = dist }
-      }
+      const nearest = visitorNear(hint, params)
       if (nearest) {
         nearest.summoned = true
         spawnRipple('hover', nearest.slot.x, nearest.slot.y)
@@ -948,6 +955,14 @@ export function createWhaleLifecycle(options: {
       visitorSummoned = false
       syncVisitorSchedule(lastSync)
       commit()
+      return true
+    },
+    dismissVisitorNear(hint) {
+      if (disposed || !lastSync || lastSync.surfaceReady === false) return false
+      const w = visitorNear(hint, lastSync)
+      if (!w) return false
+      // Reaching the corner already summons, so a click landing on a whale still surfacing must not undo it
+      if (w.phase !== 'emerging') exitVisitor(w)
       return true
     },
     dismissWhale(key) {
