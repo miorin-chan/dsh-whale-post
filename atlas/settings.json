@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "owner": "@miorin/dsh-whale-post",
+  "items": [
+    {
+      "id": "enabled",
+      "control": "switch",
+      "title": {
+        "de": "Walpost",
+        "en": "Whale post",
+        "es": "Correo ballena",
+        "fr": "Courrier baleine",
+        "ja": "クジラ便り",
+        "pt": "Correio baleia",
+        "ru": "Китовая почта",
+        "zh": "浮鲸传信"
+      },
+      "options": [
+        {
+          "id": "on",
+          "label": {
+            "de": "Ein",
+            "en": "On",
+            "es": "Activado",
+            "fr": "Activé",
+            "ja": "オン",
+            "pt": "Ativado",
+            "ru": "Вкл.",
+            "zh": "开启"
+          },
+          "target": { "enabled": true },
+          "requires": [
+            {
+              "item": "@miorin/dsh-activity-hub#surface",
+              "option": "on"
+            }
+          ]
+        },
+        {
+          "id": "off",
+          "label": {
+            "de": "Aus",
+            "en": "Off",
+            "es": "Desactivado",
+            "fr": "Désactivé",
+            "ja": "オフ",
+            "pt": "Desativado",
+            "ru": "Выкл.",
+            "zh": "关闭"
+          },
+          "target": { "enabled": false }
+        }
+      ]
+    }
+  ]
+}
