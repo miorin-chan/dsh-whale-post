@@ -525,6 +525,18 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, t, onActivate, onRefreshGe
   const visitorInteracted = isVisitor && (whale.petCount + whale.patCount) > 0
   const reqItem = whale.kind === 'request' ? whale.row.item : null
   const peekShift = Math.max(0, 140 - whale.slot.x) - Math.max(0, (whale.slot.x + 140) - geom.width)
+  const scaleDelta = whale.scale - 1
+  const headRise = Math.round(scaleDelta * 56)
+  const footDrop = Math.round(scaleDelta * 18)
+  const sideExpand = Math.round(scaleDelta * 33)
+  const bubbleStyle = {
+    ['--dwp-peek-shift' as string]: `${Math.round(peekShift)}px`,
+    ...(headRise ? { ['--dwp-head-rise' as string]: `${headRise}px` } : {}),
+    ...(footDrop ? { ['--dwp-foot-drop' as string]: `${footDrop}px` } : {}),
+  }
+  const dismissStyle = headRise || sideExpand
+    ? { ['--dwp-head-rise' as string]: `${headRise}px`, ['--dwp-side-expand' as string]: `${sideExpand}px` }
+    : undefined
   const subtitle = reqItem
     ? [reqItem.subtitle, reqItem.meta || (!reqItem.ariaHasPopup ? t('openSessionHint') : '')].filter(Boolean).join(' · ')
     : ''
@@ -588,7 +600,7 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, t, onActivate, onRefreshGe
       }}
     >
       {reqItem && (
-        <div className="dwp-peek" data-below={whale.slot.y < 148 || undefined} style={{ ['--dwp-peek-shift' as string]: `${Math.round(peekShift)}px` }} aria-hidden="true">
+        <div className="dwp-peek" data-below={whale.slot.y < 148 + Math.max(0, headRise) || undefined} style={bubbleStyle} aria-hidden="true">
           <div className="dwp-peek-row">
             <span className="dwp-peek-kind" data-tone={reqItem.tone === 'brand' ? 'brand' : undefined}>{reqItem.kindLabel}</span>
             <bdi className="dwp-peek-title">{reqItem.title || t('pendingFallback')}</bdi>
@@ -598,7 +610,7 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, t, onActivate, onRefreshGe
         </div>
       )}
       {isVisitor && (
-        <div className="dwp-visitor-tip" role="tooltip" data-below={whale.slot.y < 120 || undefined} style={{ ['--dwp-peek-shift' as string]: `${Math.round(peekShift)}px` }}>
+        <div className="dwp-visitor-tip" role="tooltip" data-below={whale.slot.y < 120 + Math.max(0, headRise) || undefined} style={bubbleStyle}>
           {t('visitorHoverHint')}
         </div>
       )}
@@ -777,6 +789,7 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, t, onActivate, onRefreshGe
         <button
           type="button"
           className="dwp-dismiss"
+          style={dismissStyle}
           aria-label={t('dismissWhale')}
           title={t('dismissWhale')}
           tabIndex={hovered || focused ? 0 : -1}

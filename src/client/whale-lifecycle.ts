@@ -13,7 +13,7 @@ import {
 import type { SoundCue } from './sound.js'
 
 export const VISITOR_WHALE_KEY = 'dsh-whale-post:visitor'
-export const WHALE_SIZE_JITTER = 0.08
+export const WHALE_SIZE_JITTER = 0.18
 export const WHALE_SPACING_JITTER = 0.2
 
 export type WhalePhase =

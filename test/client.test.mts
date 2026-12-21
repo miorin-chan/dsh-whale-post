@@ -1670,7 +1670,7 @@ test('only whale-girl mounts eye patches, blinks via DOM attribute with zero Rea
   assert.equal(box()!.getAttribute('data-eye'), 'happy', 'happy squint stays held through dive')
 })
 
-test('sizeJitter rolls independent ±8% scale and ±20% repulsion spacing, and toggles --dwp-scale on .dwp-btn only', async test => {
+test('sizeJitter rolls independent ±18% scale and ±20% repulsion spacing, and toggles --dwp-scale on .dwp-btn only', async test => {
   // Default off stays at exact scale 1 & spacing 1; enabling rolls scale and spacing independently
   let queue: number[] = []
   const life = plugin.createWhaleLifecycle({ random: () => (queue.length ? queue.shift()! : 0.5) })
@@ -1681,14 +1681,14 @@ test('sizeJitter rolls independent ±8% scale and ±20% repulsion spacing, and t
   const jitterPrefs = { ...plugin.DEFAULT_PREFERENCES, sizeJitter: true }
   queue = [0, 1]
   life.sync({ feed: makeFeed([makeRow('s-off')]), prefs: jitterPrefs, geom: WIDE_GEOM, currentSessionId: undefined })
-  // First two draws: scale=0 (0.92), spacing=1 (1.2) -> uncorrelated!
-  assert.equal(life.getSnapshot().whales[0]?.scale, 0.92)
+  // First two draws: scale=0 (0.82), spacing=1 (1.2) -> uncorrelated!
+  assert.equal(life.getSnapshot().whales[0]?.scale, 0.82)
   assert.equal(life.getSnapshot().whales[0]?.spacing, 1.2)
   queue = [1, 0]
   life.sync({ feed: makeFeed([makeRow('s-off'), makeRow('s-max')]), prefs: jitterPrefs, geom: WIDE_GEOM, currentSessionId: undefined })
   const wMax = life.getSnapshot().whales.find(w => w.key === 'approvals:s-max')!
-  // Next two draws: scale=1 (1.08), spacing=0 (0.8) -> big whale can still have a small repulsion radius
-  assert.equal(wMax.scale, 1.08)
+  // Next two draws: scale=1 (1.18), spacing=0 (0.8) -> big whale can still have a small repulsion radius
+  assert.equal(wMax.scale, 1.18)
   assert.equal(wMax.spacing, 0.8)
   // occupiedAnchors averages pair spacing ((1.2 + 0.8) / 2 = 1.0)
   assert.equal(life.occupiedAnchors('approvals:s-max')[0]?.spacing, 1)
@@ -1710,7 +1710,7 @@ test('sizeJitter rolls independent ±8% scale and ±20% repulsion spacing, and t
   nanLife.dispose()
   life.dispose()
 
-  // React toggle applies --dwp-scale to .dwp-btn (leaving .dwp-whale unscaled) and clears it when toggled off
+  // React toggle applies --dwp-scale to .dwp-btn (leaving .dwp-whale unscaled), offsets peek/dismiss for clearance, and clears on off
   const origRandom = Math.random
   Math.random = () => 1
   test.after(() => { Math.random = origRandom })
@@ -1719,16 +1719,28 @@ test('sizeJitter rolls independent ±8% scale and ±20% repulsion spacing, and t
   await connect()
   const btn = () => container.querySelector<HTMLButtonElement>('.dwp-btn')!
   const wrap = () => container.querySelector<HTMLElement>('.dwp-whale')!
+  const peek = () => container.querySelector<HTMLElement>('.dwp-peek')!
+  const dismiss = () => container.querySelector<HTMLButtonElement>('.dwp-dismiss')!
   assert.equal(btn().style.getPropertyValue('--dwp-scale'), '', 'off by default')
+  assert.equal(peek().style.getPropertyValue('--dwp-head-rise'), '')
+  assert.equal(dismiss().style.getPropertyValue('--dwp-head-rise'), '')
   await act(async () => {
     container.querySelector<HTMLButtonElement>('[data-dsh-whale-size-jitter] [role="switch"]')!.click()
   })
-  assert.equal(btn().style.getPropertyValue('--dwp-scale'), '1.08')
+  assert.equal(btn().style.getPropertyValue('--dwp-scale'), '1.18')
   assert.equal(wrap().style.getPropertyValue('--dwp-scale'), '', 'outer wrapper and peek stay unscaled')
+  assert.equal(peek().style.getPropertyValue('--dwp-head-rise'), '10px')
+  assert.equal(peek().style.getPropertyValue('--dwp-foot-drop'), '3px')
+  assert.equal(dismiss().style.getPropertyValue('--dwp-head-rise'), '10px')
+  assert.equal(dismiss().style.getPropertyValue('--dwp-side-expand'), '6px')
   await act(async () => {
     container.querySelector<HTMLButtonElement>('[data-dsh-whale-size-jitter] [role="switch"]')!.click()
   })
   assert.equal(btn().style.getPropertyValue('--dwp-scale'), '')
+  assert.equal(peek().style.getPropertyValue('--dwp-head-rise'), '')
+  assert.equal(peek().style.getPropertyValue('--dwp-foot-drop'), '')
+  assert.equal(dismiss().style.getPropertyValue('--dwp-head-rise'), '')
+  assert.equal(dismiss().style.getPropertyValue('--dwp-side-expand'), '')
 })
 
 test('phrases bridge validates quickPhrases v1, registers presenter, and forwards summon', () => {
