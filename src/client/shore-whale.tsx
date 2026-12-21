@@ -1,22 +1,28 @@
-/** Composer-shore companion whale and airy phrase thought-bubbles rendered inside `PondOverlay`. */
+/** Persistent on-duty composer-shore whale with hover-triggered 1–4 circular icon bubbles inside `PondOverlay`. */
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { IconCheckOutlineRegular, IconPlusOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { NS } from './locale.js'
-import type { CompatibleQuickPhrases, PhrasesBridge } from './phrases-client.js'
+import { MAX_SHORE_BUBBLES, type CompatibleQuickPhrases, type PhrasesBridge } from './phrases-client.js'
 import type { WhalePreferences } from './preferences.js'
-import { createShoreWhaleController, isPointerNearSendArea } from './shore-whale-controller.js'
+import { createShoreWhaleController } from './shore-whale-controller.js'
 import type { SoundEngine } from './sound.js'
 import { EYE_PATCH_ENTRIES, resolveWhaleSprite } from './sprites.js'
 import { createEyeBlinkController, type EyeBlinkController } from './whale-blink.js'
 
-const MAX_COLLAPSED_BUBBLES = 5
+const POP_MS = 230
+const LEAVE_GRACE_MS = 240
+const ARCH_Y: Record<number, readonly number[]> = {
+  1: [-4],
+  2: [-2, -8],
+  3: [0, -9, -4],
+  4: [3, -6, -10, -3],
+}
 
 interface ShoreAnchorGeometry {
   readonly whaleX: number
   readonly whaleY: number
-  readonly maxBubblesWidth: number
 }
 
 function measureVisibleDockTop(card: HTMLElement, cardTop: number): number {
@@ -37,22 +43,21 @@ function measureShoreAnchor(card: HTMLElement | null): ShoreAnchorGeometry | nul
   if (rect.width < 120 || rect.height < 24) return null
   const vw = typeof window !== 'undefined' ? window.innerWidth : 1280
   const topEdge = measureVisibleDockTop(card, rect.top)
-  // Sit cleanly left of the corner waterdrop (even when expanded with an applied count badge)
-  // and perch right above the composer stack's upper hairline.
-  const whaleX = Math.max(44, Math.min(vw - 36, Math.round(rect.right - 74)))
-  const whaleY = Math.max(54, Math.round(topEdge - 19))
-  const maxBubblesWidth = Math.max(150, Math.min(540, Math.round(whaleX - Math.max(12, rect.left) - 28)))
-  return { whaleX, whaleY, maxBubblesWidth }
+  // Perch cleanly left of the glowing upper-right corner arc (24px hitbox) without overlapping it.
+  const whaleX = Math.max(44, Math.min(vw - 36, Math.round(rect.right - 56)))
+  const whaleY = Math.max(54, Math.round(topEdge - 20))
+  return { whaleX, whaleY }
 }
 
 const sameAnchor = (a: ShoreAnchorGeometry | null, b: ShoreAnchorGeometry | null) =>
-  a === b || (!!a && !!b && a.whaleX === b.whaleX && a.whaleY === b.whaleY && a.maxBubblesWidth === b.maxBubblesWidth)
+  a === b || (!!a && !!b && a.whaleX === b.whaleX && a.whaleY === b.whaleY)
 
-export function ShoreWhale({ service, bridge, prefs, sound, t }: {
+export function ShoreWhale({ service, bridge, prefs, sound, inConversation, t }: {
   readonly service: CompatibleQuickPhrases
   readonly bridge: PhrasesBridge
   readonly prefs: WhalePreferences
   readonly sound: SoundEngine
+  readonly inConversation: boolean
   readonly t: PropsLocale<typeof NS>['t']
 }) {
   const phraseState = useSyncExternalStore(service.state.subscribe, service.state.getSnapshot)
@@ -66,54 +71,45 @@ export function ShoreWhale({ service, bridge, prefs, sound, t }: {
   useEffect(() => () => controller.dispose(), [controller])
 
   const shore = useSyncExternalStore(controller.subscribe, controller.getSnapshot)
-  const [expanded, setExpanded] = useState(false)
+  const [bubblesOpen, setBubblesOpen] = useState(false)
+  const [popping, setPopping] = useState<ReadonlySet<string>>(() => new Set())
   const [reacting, setReacting] = useState<'a' | 'b' | null>(null)
   const [anchor, setAnchor] = useState<ShoreAnchorGeometry | null>(() => measureShoreAnchor(composer.cardElement))
   const rootRef = useRef<HTMLDivElement | null>(null)
   const eyeBoxRef = useRef<HTMLDivElement | null>(null)
   const blinkRef = useRef<EyeBlinkController | null>(null)
+  const leaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const popTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>())
 
   const enabled = phraseState.handoffEnabled
   const hasPhrases = phraseState.phrases.length > 0
 
   useEffect(() => {
     const syncNow = () => {
-      controller.sync({ enabled, surfaceReady: !(typeof document !== 'undefined' && document.hidden), hasPhrases, composer })
+      controller.sync({
+        enabled,
+        surfaceReady: inConversation && !(typeof document !== 'undefined' && document.hidden),
+        hasPhrases,
+        menuOpen: composer.menuOpen,
+        hasComposer: composer.sessionId !== null,
+      })
     }
     syncNow()
     document.addEventListener('visibilitychange', syncNow)
     return () => { document.removeEventListener('visibilitychange', syncNow) }
-  }, [controller, enabled, hasPhrases, composer])
+  }, [controller, enabled, hasPhrases, inConversation, composer.menuOpen, composer.sessionId])
 
-  useEffect(() => bridge.onSummon(() => {
-    setExpanded(false)
-    controller.summon()
-  }), [bridge, controller])
+  useEffect(() => bridge.onSummon(() => controller.summon()), [bridge, controller])
 
   useEffect(() => {
-    if (shore.phase === 'hidden') setExpanded(false)
+    if (shore.phase !== 'emerging' && shore.phase !== 'floating') setBubblesOpen(false)
   }, [shore.phase])
 
-  // Track pointer approaching the Send button on the active composer card when a draft is present.
-  useEffect(() => {
-    const card = composer.cardElement
-    if (!enabled || !hasPhrases || !composer.hasDraft || !card) {
-      controller.setPointerNearSend(false)
-      return
-    }
-    const onPointerMove = (event: PointerEvent) => {
-      if (!card.isConnected) return controller.setPointerNearSend(false)
-      const sendRect = card.querySelector<HTMLElement>('button[aria-busy]')?.getBoundingClientRect() ?? null
-      controller.setPointerNearSend(isPointerNearSendArea({ x: event.clientX, y: event.clientY }, card.getBoundingClientRect(), sendRect))
-    }
-    const onLeave = () => controller.setPointerNearSend(false)
-    window.addEventListener('pointermove', onPointerMove, { passive: true })
-    window.addEventListener('blur', onLeave)
-    return () => {
-      window.removeEventListener('pointermove', onPointerMove)
-      window.removeEventListener('blur', onLeave)
-    }
-  }, [controller, composer.cardElement, composer.hasDraft, enabled, hasPhrases])
+  useEffect(() => () => {
+    if (leaveTimerRef.current !== null) clearTimeout(leaveTimerRef.current)
+    for (const timer of popTimersRef.current.values()) clearTimeout(timer)
+    popTimersRef.current.clear()
+  }, [])
 
   // Keep shore coordinates aligned with the composer card across resizing and dock changes.
   useEffect(() => {
@@ -135,28 +131,6 @@ export function ShoreWhale({ service, bridge, prefs, sound, t }: {
       window.removeEventListener('scroll', update, true)
     }
   }, [composer.cardElement, shore.phase, composer.draftRev])
-
-  // Dismiss gently on Escape when visible, and on outside click when manually summoned.
-  useEffect(() => {
-    if (shore.phase !== 'emerging' && shore.phase !== 'floating') return
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
-      event.stopPropagation()
-      controller.dismiss(true)
-    }
-    const onPointerDown = (event: PointerEvent) => {
-      const target = event.target as HTMLElement | null
-      if (!target || rootRef.current?.contains(target)) return
-      if (target.closest('[data-dsh-quick-phrases-anchor]') || target.closest('[data-composer-input]')) return
-      controller.dismiss(false)
-    }
-    document.addEventListener('keydown', onKeyDown, true)
-    if (shore.mode === 'manual') document.addEventListener('pointerdown', onPointerDown, true)
-    return () => {
-      document.removeEventListener('keydown', onKeyDown, true)
-      document.removeEventListener('pointerdown', onPointerDown, true)
-    }
-  }, [controller, shore.phase, shore.mode])
 
   const sprite = resolveWhaleSprite(prefs)
 
@@ -191,11 +165,49 @@ export function ShoreWhale({ service, bridge, prefs, sound, t }: {
 
   if (shore.phase === 'hidden' || !anchor || !enabled || !hasPhrases) return null
 
+  const clearLeave = () => {
+    if (leaveTimerRef.current !== null) {
+      clearTimeout(leaveTimerRef.current)
+      leaveTimerRef.current = null
+    }
+  }
+  const openBubbles = () => {
+    clearLeave()
+    setBubblesOpen(true)
+  }
+  const scheduleCloseBubbles = () => {
+    clearLeave()
+    leaveTimerRef.current = setTimeout(() => {
+      leaveTimerRef.current = null
+      setBubblesOpen(false)
+    }, LEAVE_GRACE_MS)
+  }
+
+  const onBubbleClick = (phraseId: string) => {
+    if (popping.has(phraseId)) return
+    const outcome = service.applyPhrase(phraseId)
+    if (outcome !== 'added') return
+    controller.recordApply(outcome)
+    setPopping(prev => new Set([...prev, phraseId]))
+    const prevTimer = popTimersRef.current.get(phraseId)
+    if (prevTimer) clearTimeout(prevTimer)
+    popTimersRef.current.set(phraseId, setTimeout(() => {
+      popTimersRef.current.delete(phraseId)
+      setPopping(prev => {
+        if (!prev.has(phraseId)) return prev
+        const next = new Set(prev)
+        next.delete(phraseId)
+        return next
+      })
+    }, POP_MS))
+  }
+
   const appliedSet = new Set(composer.appliedIds)
-  const visiblePhrases = expanded || phraseState.phrases.length <= MAX_COLLAPSED_BUBBLES
-    ? phraseState.phrases
-    : phraseState.phrases.slice(0, MAX_COLLAPSED_BUBBLES)
-  const overflowCount = phraseState.phrases.length - visiblePhrases.length
+  const topPhrases = phraseState.phrases.slice(0, MAX_SHORE_BUBBLES)
+  const visibleBubbles = bubblesOpen && (shore.phase === 'emerging' || shore.phase === 'floating')
+    ? topPhrases.filter(phrase => !appliedSet.has(phrase.id) || popping.has(phrase.id))
+    : []
+  const archOffsets = ARCH_Y[visibleBubbles.length] ?? ARCH_Y[4]
 
   return (
     <div
@@ -203,13 +215,17 @@ export function ShoreWhale({ service, bridge, prefs, sound, t }: {
       className="dwp-shore"
       data-dsh-whale-shore=""
       data-phase={shore.phase}
-      data-mode={shore.mode ?? undefined}
+      data-bubbles={visibleBubbles.length > 0 ? 'open' : undefined}
       style={{ left: `${anchor.whaleX}px`, top: `${anchor.whaleY}px` }}
-      onPointerEnter={() => controller.setInteractiveHover(true)}
-      onPointerLeave={() => controller.setInteractiveHover(false)}
-      onContextMenu={(event) => {
+      onPointerEnter={openBubbles}
+      onPointerLeave={scheduleCloseBubbles}
+      onFocus={openBubbles}
+      onBlur={event => {
+        if (!rootRef.current?.contains(event.relatedTarget as Node | null)) scheduleCloseBubbles()
+      }}
+      onContextMenu={event => {
         event.preventDefault()
-        controller.dismiss(true)
+        controller.dismiss()
       }}
     >
       {shore.rippleKind && (
@@ -218,57 +234,57 @@ export function ShoreWhale({ service, bridge, prefs, sound, t }: {
         </div>
       )}
 
-      <div
-        className="dwp-shore-bubbles"
-        role="group"
-        aria-label={t('shoreAriaLabel')}
-        style={{ maxWidth: `${anchor.maxBubblesWidth}px` }}
-        onMouseDown={e => { if ((e.target as HTMLElement).closest('button')) e.preventDefault() }}
-      >
-        <button
-          type="button"
-          className="dwp-shore-pill dwp-shore-manage"
-          aria-label={t('shoreManagePhrases')}
-          title={t('shoreManagePhrases')}
-          onClick={() => service.openManager({ start: 'list' })}
-        >
-          <IconPlusOutlineRegular size={11} aria-hidden="true" />
-        </button>
-        {overflowCount > 0 && (
-          <button
-            type="button"
-            className="dwp-shore-pill dwp-shore-more"
-            aria-label={t('shoreMorePhrases')}
-            onClick={() => setExpanded(true)}
+      {visibleBubbles.length > 0 && (
+        <>
+          <div
+            className="dwp-shore-bubbles"
+            role="group"
+            aria-label={t('shoreAriaLabel')}
+            data-dsh-whale-shore-bubbles=""
+            onMouseDown={e => { if ((e.target as HTMLElement).closest('button')) e.preventDefault() }}
           >
-            +{overflowCount}
-          </button>
-        )}
-        {visiblePhrases.map((phrase, idx) => {
-          const isApplied = appliedSet.has(phrase.id)
-          return (
-            <button
-              key={phrase.id}
-              type="button"
-              className="dwp-shore-pill"
-              data-shore-phrase={phrase.id}
-              data-applied={isApplied || undefined}
-              aria-pressed={isApplied}
-              title={phrase.text}
-              style={{ ['--dwp-stagger' as string]: `${Math.min(idx, 6) * 28}ms` }}
-              onClick={() => controller.recordToggle(service.togglePhrase(phrase.id), composer.draftRev + 1)}
-            >
-              {isApplied && <IconCheckOutlineRegular size={11} aria-hidden="true" />}
-              <span className="dwp-shore-pill-label">{phrase.displayLabel}</span>
-            </button>
-          )
-        })}
-      </div>
-
-      <span className="dwp-shore-dots" aria-hidden="true">
-        <span className="dwp-shore-dot-lg" />
-        <span className="dwp-shore-dot-sm" />
-      </span>
+            {visibleBubbles.map((phrase, index) => {
+              const isPopping = popping.has(phrase.id)
+              const tip = phrase.displayLabel
+              const fullAria = phrase.label && phrase.label !== phrase.text
+                ? `${phrase.label} · ${phrase.text}`
+                : phrase.text
+              return (
+                <Tooltip key={phrase.id} label={tip} side="top" delayMs={140} disabled={isPopping} portal>
+                  <span
+                    className="dwp-shore-bubble-slot"
+                    style={{
+                      ['--dwp-arch' as string]: `${archOffsets[index] ?? 0}px`,
+                      ['--dwp-stagger' as string]: `${index * 42}ms`,
+                      ['--dwp-bob-dur' as string]: `${3.1 + (index % 3) * 0.45}s`,
+                      ['--dwp-bob-delay' as string]: `${-index * 0.75}s`,
+                    }}
+                  >
+                    <button
+                      type="button"
+                      className="dwp-shore-bubble"
+                      data-shore-phrase={phrase.id}
+                      data-icon={phrase.icon}
+                      data-popping={isPopping || undefined}
+                      aria-label={fullAria}
+                      disabled={!composer.editable || isPopping}
+                      onClick={() => onBubbleClick(phrase.id)}
+                    >
+                      <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        {phrase.iconPaths.map((d, i) => <path key={i} d={d} />)}
+                      </svg>
+                    </button>
+                  </span>
+                </Tooltip>
+              )
+            })}
+          </div>
+          <span className="dwp-shore-dots" aria-hidden="true">
+            <span className="dwp-shore-dot-lg" />
+            <span className="dwp-shore-dot-sm" />
+          </span>
+        </>
+      )}
 
       <button
         type="button"

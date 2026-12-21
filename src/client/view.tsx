@@ -799,7 +799,7 @@ export function PondOverlay({ ctx, bridge, phrasesBridge, prefsStore, sound, vis
     () => (phrasesBridge ? phrasesBridge.connection.getSnapshot() : NO_PHRASES_CONN),
   )
   const inConversation = usePanelInfo((state: PanelInfo) => state.activePanelId === null)
-  const shoreService = inConversation && phrasesBridge ? phrasesConn.service : null
+  const shoreService = phrasesBridge ? phrasesConn.service : null
   const lifecycle = useMemo(() => createWhaleLifecycle({
     onSound: cue => sound.play(cue, prefsStore.getSnapshot().soundEnabled),
   }), [sound, prefsStore])
@@ -1041,6 +1041,7 @@ export function PondOverlay({ ctx, bridge, phrasesBridge, prefsStore, sound, vis
           bridge={phrasesBridge}
           prefs={prefs}
           sound={sound}
+          inConversation={inConversation}
           t={t}
         />
       )}

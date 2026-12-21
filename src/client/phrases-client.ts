@@ -3,9 +3,13 @@
 import { isReadable, type ReadableSource } from './hub-client.js'
 
 export const QUICK_PHRASES_SERVICE = 'quickPhrases'
+export const MAX_SHORE_BUBBLES = 4
 
 export interface QuickPhraseItem {
   readonly id: string
+  readonly icon: string
+  readonly iconPaths: readonly string[]
+  readonly label: string
   readonly displayLabel: string
   readonly text: string
 }
@@ -18,9 +22,7 @@ export interface QuickPhrasesStateSnapshot {
 export interface ActiveComposerSnapshot {
   readonly sessionId: string | null
   readonly hasDraft: boolean
-  readonly draft: string
   readonly draftRev: number
-  readonly lastEditAt: number
   readonly editable: boolean
   readonly menuOpen: boolean
   readonly appliedIds: readonly string[]
@@ -31,8 +33,8 @@ export interface CompatibleQuickPhrases {
   readonly version: 1
   readonly state: ReadableSource<QuickPhrasesStateSnapshot>
   readonly composer: ReadableSource<ActiveComposerSnapshot>
-  togglePhrase(phraseId: string): 'added' | 'removed' | 'noop'
-  openManager(options?: { readonly start?: 'list' | 'add'; readonly initialText?: string }): void
+  applyPhrase(phraseId: string): 'added' | 'noop'
+  openManager(options?: { readonly start?: 'list' | 'add' }): void
   registerPresenter(presenter: { readonly id: string; onSummon(): void }): () => void
 }
 
@@ -55,7 +57,7 @@ export function isCompatibleQuickPhrases(value: unknown): value is CompatibleQui
   return record.version === 1
     && isReadable(record.state)
     && isReadable(record.composer)
-    && typeof record.togglePhrase === 'function'
+    && typeof record.applyPhrase === 'function'
     && typeof record.openManager === 'function'
     && typeof record.registerPresenter === 'function'
 }

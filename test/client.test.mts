@@ -34,7 +34,6 @@ const stubPrimitives = {
   IconLayersOutlineMedium: noopIcon,
   IconPanelLeftOutlineMedium: noopIcon,
   IconPlayOutlineRegular: noopIcon,
-  IconPlusOutlineRegular: noopIcon,
   IconRefreshOutlineRegular: noopIcon,
   IconSparkleMedium: noopIcon,
   IconSparkleRegular: noopIcon,
@@ -47,6 +46,7 @@ const stubPrimitives = {
   StateDot: ({ state }: { state: string }) => React.createElement('span', { 'data-state-dot': state }),
   Switch: ({ label, checked, onChange }: { label: string; checked: boolean; onChange: (v: boolean) => void }) =>
     React.createElement('button', { type: 'button', role: 'switch', 'aria-label': label, 'aria-checked': checked, onClick: () => onChange(!checked) }),
+  Tooltip: ({ children }: { children: React.ReactNode }) => React.createElement(React.Fragment, null, children),
 }
 
 const plugin = registration.factory((id) => {
@@ -1566,17 +1566,17 @@ test('phrases bridge validates quickPhrases v1, registers presenter, and forward
   const fakeService = {
     version: 1 as const,
     state: {
-      getSnapshot: () => ({ phrases: [], handoffEnabled: true, writable: true, presenterCount: 1 }),
+      getSnapshot: () => ({ phrases: [], handoffEnabled: true }),
       subscribe: () => () => {},
     },
     composer: {
       getSnapshot: () => ({
-        sessionId: 's1', hasDraft: false, draft: '', draftRev: 1, lastEditAt: 0,
+        sessionId: 's1', hasDraft: false, draftRev: 1,
         editable: true, menuOpen: false, appliedIds: [], cardElement: null,
       }),
       subscribe: () => () => {},
     },
-    togglePhrase: () => 'noop' as const,
+    applyPhrase: () => 'noop' as const,
     openManager: () => {},
     registerPresenter(delegate: { readonly id: string; onSummon(): void }) {
       presenterRegistered = delegate.id === 'dsh-whale-post'
@@ -1600,14 +1600,13 @@ test('phrases bridge validates quickPhrases v1, registers presenter, and forward
   bridge.dispose()
 })
 
-test('shore whale controller handles pause/send-approach auto-surfacing, resume-typing retreat, draft dismiss, and manual summon', () => {
+test('shore whale controller stays persistently on duty until right-clicked and preserves duty across menu/panel hides', () => {
   let clock = 10_000
   let nextId = 1
   const timers = new Map<number, { at: number; fn: () => void }>()
   const sounds: SoundCue[] = []
   const ctrl = plugin.createShoreWhaleController({
     onSound: cue => sounds.push(cue),
-    now: () => clock,
     setTimer: (fn, ms) => {
       const id = nextId++
       timers.set(id, { at: clock + ms, fn })
@@ -1624,38 +1623,29 @@ test('shore whale controller handles pause/send-approach auto-surfacing, resume-
       }
     }
   }
-  const makeComposer = (overrides: Record<string, unknown> = {}) => ({
-    sessionId: 's1',
-    hasDraft: false,
-    draft: '',
-    draftRev: 1,
-    lastEditAt: 0,
-    editable: true,
-    menuOpen: false,
-    appliedIds: [] as string[],
-    cardElement: null,
-    ...overrides,
-  })
 
-  // Restored draft without user edit (lastEditAt === 0) does not auto-surface on pause
-  ctrl.sync({ enabled: true, surfaceReady: true, hasPhrases: true, composer: makeComposer({ hasDraft: true, draft: '已保存的草稿内容', lastEditAt: 0 }) })
-  advance(2000)
+  // Does not auto-surface on its own before corner summon
+  ctrl.sync({ enabled: true, surfaceReady: true, hasPhrases: true, menuOpen: false, hasComposer: true })
+  advance(3000)
   assert.equal(ctrl.getSnapshot().phase, 'hidden')
+  assert.equal(ctrl.getSnapshot().onDuty, false)
 
-  // Fresh edit with >=4 chars surfaces after SHORE_PAUSE_MS
-  ctrl.sync({ enabled: true, surfaceReady: true, hasPhrases: true, composer: makeComposer({ hasDraft: true, draft: '帮我检查一下登录流程', draftRev: 2, lastEditAt: clock }) })
-  advance(plugin.SHORE_PAUSE_MS - 50)
-  assert.equal(ctrl.getSnapshot().phase, 'hidden')
-  advance(60)
+  // Grazing glowing corner summons persistent on-duty whale; re-summoning stays calm
+  ctrl.summon()
   assert.equal(ctrl.getSnapshot().phase, 'emerging')
-  assert.equal(ctrl.getSnapshot().mode, 'auto')
+  assert.equal(ctrl.getSnapshot().onDuty, true)
+  assert.equal(sounds.at(-1), 'emerge')
   advance(plugin.SHORE_EMERGE_MS)
   assert.equal(ctrl.getSnapshot().phase, 'floating')
 
-  // Clicking a phrase bubble keeps whale floating and plays tap sound; petting triggers pet reaction
-  ctrl.recordToggle('added', 3)
-  ctrl.sync({ enabled: true, surfaceReady: true, hasPhrases: true, composer: makeComposer({ hasDraft: true, draft: '帮我检查一下登录流程\n\n精简实现', draftRev: 3, lastEditAt: clock }) })
+  const soundCount = sounds.length
+  ctrl.summon()
   assert.equal(ctrl.getSnapshot().phase, 'floating')
+  assert.equal(sounds.length, soundCount)
+
+  // Apply & pet reactions bump reactTick and play sound without dismissing whale
+  ctrl.recordApply('added')
+  assert.equal(ctrl.getSnapshot().lastAction, 'added')
   assert.equal(sounds.at(-1), 'tap')
 
   const tickBeforePet = ctrl.getSnapshot().reactTick
@@ -1664,50 +1654,33 @@ test('shore whale controller handles pause/send-approach auto-surfacing, resume-
   assert.equal(ctrl.getSnapshot().lastAction, 'pet')
   assert.equal(sounds.at(-1), 'pet')
 
-  // Resuming typing while not hovering bubbles gently retreats without locking out future pause
-  clock += 400
-  ctrl.sync({ enabled: true, surfaceReady: true, hasPhrases: true, composer: makeComposer({ hasDraft: true, draft: '帮我检查一下登录流程，顺便看看错误码', draftRev: 4, lastEditAt: clock }) })
+  // Opening trigger menu or leaving conversation hides temporarily while keeping onDuty true
+  ctrl.sync({ enabled: true, surfaceReady: true, hasPhrases: true, menuOpen: true, hasComposer: true })
   assert.equal(ctrl.getSnapshot().phase, 'diving')
+  assert.equal(ctrl.getSnapshot().onDuty, true)
   advance(plugin.SHORE_DIVE_MS)
   assert.equal(ctrl.getSnapshot().phase, 'hidden')
 
-  // Approaching Send button triggers rapid surfacing even before pause delay
-  ctrl.setPointerNearSend(true)
-  advance(plugin.SHORE_APPROACH_MS + 10)
+  ctrl.sync({ enabled: true, surfaceReady: true, hasPhrases: true, menuOpen: false, hasComposer: true })
   assert.equal(ctrl.getSnapshot().phase, 'emerging')
   advance(plugin.SHORE_EMERGE_MS)
   assert.equal(ctrl.getSnapshot().phase, 'floating')
 
-  // Explicit dismiss suppresses auto-surfacing for the rest of this draft
-  ctrl.setPointerNearSend(false)
-  ctrl.dismiss(true)
+  // Only explicit dismiss (right-click) clears onDuty and dives away
+  ctrl.dismiss()
+  assert.equal(ctrl.getSnapshot().onDuty, false)
   assert.equal(ctrl.getSnapshot().phase, 'diving')
+  assert.equal(sounds.at(-1), 'dive')
   advance(plugin.SHORE_DIVE_MS)
   assert.equal(ctrl.getSnapshot().phase, 'hidden')
-  ctrl.setPointerNearSend(true)
-  advance(2000)
+
+  // Stays hidden until corner summons again
+  ctrl.sync({ enabled: true, surfaceReady: true, hasPhrases: true, menuOpen: false, hasComposer: true })
   assert.equal(ctrl.getSnapshot().phase, 'hidden')
-
-  // Manual summon overrides draft dismissal and toggles back on second summon
-  ctrl.summon()
-  assert.equal(ctrl.getSnapshot().phase, 'emerging')
-  assert.equal(ctrl.getSnapshot().mode, 'manual')
-  ctrl.summon()
-  assert.equal(ctrl.getSnapshot().phase, 'diving')
-  advance(plugin.SHORE_DIVE_MS)
-
-  // Clearing draft resets suppression; menuOpen hides immediately
-  ctrl.setPointerNearSend(false)
-  ctrl.sync({ enabled: true, surfaceReady: true, hasPhrases: true, composer: makeComposer({ hasDraft: false, draft: '', draftRev: 5, lastEditAt: 0 }) })
-  ctrl.sync({ enabled: true, surfaceReady: true, hasPhrases: true, composer: makeComposer({ hasDraft: true, draft: '下一条新消息内容', draftRev: 6, lastEditAt: clock }) })
-  advance(plugin.SHORE_PAUSE_MS + 10)
-  assert.equal(ctrl.getSnapshot().phase, 'emerging')
-  ctrl.sync({ enabled: true, surfaceReady: true, hasPhrases: true, composer: makeComposer({ hasDraft: true, draft: '下一条新消息内容', draftRev: 6, lastEditAt: clock, menuOpen: true }) })
-  assert.equal(ctrl.getSnapshot().phase, 'diving')
   ctrl.dispose()
 })
 
-test('shore whale renders in PondOverlay without Activity Hub, toggles phrases, and cleans up on detach', async t => {
+test('shore whale stays on duty in PondOverlay without Activity Hub, opens circular bubbles on hover, pops on click, and restores on undo', async t => {
   const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' })
   Object.defineProperty(dom.window.document, 'hidden', { configurable: true, get: () => false })
   const prev = {
@@ -1728,39 +1701,38 @@ test('shore whale renders in PondOverlay without Activity Hub, toggles phrases, 
   let applied: string[] = []
   let draftRev = 2
   const composerListeners = new Set<() => void>()
-  const stateListeners = new Set<() => void>()
   let composerSnap = {
-    sessionId: 's1' as string | null, hasDraft: true, draft: '先帮我梳理接口', draftRev,
-    lastEditAt: Date.now(), editable: true, menuOpen: false, appliedIds: applied as readonly string[], cardElement: card,
+    sessionId: 's1' as string | null, hasDraft: true, draftRev,
+    editable: true, menuOpen: false, appliedIds: applied as readonly string[], cardElement: card,
   }
   const phrasesSnap = {
     phrases: [
-      { id: 'p1', label: '精简复查', displayLabel: '精简复查', text: '做完后，再回过头来检查一下我们的工作，确保实现是精简的' },
+      { id: 'p1', icon: 'sparkle', iconPaths: ['M8 2L14 8L8 14L2 8Z'], label: '精简复查', displayLabel: '精简复查', text: '做完后，再回过头来检查一下我们的工作，确保实现是精简的' },
+      { id: 'p2', icon: 'test', iconPaths: ['M6 2H10V13H6Z'], label: '补充测试', displayLabel: '补充测试', text: '请补充单元测试' },
     ],
     handoffEnabled: true,
-    writable: true,
-    presenterCount: 1,
   }
   let summonCb: (() => void) | null = null
-  const toggles: string[] = []
+  const appliedLog: string[] = []
+  const emitComposer = () => { for (const l of [...composerListeners]) l() }
   const service = {
     version: 1 as const,
     state: {
       getSnapshot: () => phrasesSnap,
-      subscribe: (l: () => void) => { stateListeners.add(l); return () => { stateListeners.delete(l) } },
+      subscribe: () => () => {},
     },
     composer: {
       getSnapshot: () => composerSnap,
       subscribe: (l: () => void) => { composerListeners.add(l); return () => { composerListeners.delete(l) } },
     },
-    togglePhrase(id: string) {
-      toggles.push(id)
-      const exists = applied.includes(id)
-      applied = exists ? [] : [id]
+    applyPhrase(id: string) {
+      if (applied.includes(id)) return 'noop' as const
+      appliedLog.push(id)
+      applied = [...applied, id]
       draftRev += 1
       composerSnap = { ...composerSnap, draftRev, appliedIds: applied }
-      for (const l of [...composerListeners]) l()
-      return exists ? 'removed' as const : 'added' as const
+      emitComposer()
+      return 'added' as const
     },
     openManager() {},
     registerPresenter(delegate: { onSummon(): void }) {
@@ -1810,27 +1782,48 @@ test('shore whale renders in PondOverlay without Activity Hub, toggles phrases, 
     }))
   })
 
-  // Manual summon surfaces shore whale even without Activity Hub
+  // Corner summon brings whale out quietly without showing bubbles yet
   await act(async () => { summonCb?.() })
-  const shore = mount.querySelector('[data-dsh-whale-shore]')
+  const shore = mount.querySelector<HTMLElement>('[data-dsh-whale-shore]')!
   assert.ok(shore, 'shore whale mounts inside PondOverlay without Activity Hub')
   assert.ok(shore.querySelector('.dwp-sprite-box.dwp-shore-sprite-box'), 'eye container shares .dwp-sprite-box for [data-eye] blink selectors')
-  const pill = mount.querySelector<HTMLButtonElement>('[data-shore-phrase="p1"]')!
-  assert.ok(pill)
-  assert.equal(pill.textContent, '精简复查')
+  assert.equal(mount.querySelector('[data-dsh-whale-shore-bubbles]'), null, 'bubbles wait for explicit hover/focus on whale')
 
-  // Petting the shore avatar triggers a temporary data-react animation that clears cleanly
+  // Petting avatar triggers temporary data-react animation that clears cleanly
   const avatar = shore.querySelector<HTMLButtonElement>('.dwp-shore-avatar')!
   await act(async () => { avatar.click() })
   assert.ok(shore.querySelector('.dwp-shore-body')?.getAttribute('data-react'))
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 380)) })
   assert.equal(shore.querySelector('.dwp-shore-body')?.getAttribute('data-react'), null)
 
-  await act(async () => { pill.click() })
-  assert.deepEqual(toggles, ['p1'])
-  assert.equal(mount.querySelector('[data-shore-phrase="p1"]')?.getAttribute('data-applied'), 'true')
+  // Hovering/focusing the whale opens the circular icon bubbles
+  await act(async () => { avatar.focus() })
+  const bubbles = [...mount.querySelectorAll<HTMLButtonElement>('[data-shore-phrase]')]
+  assert.equal(bubbles.length, 2)
+  assert.equal(bubbles[0].getAttribute('data-icon'), 'sparkle')
 
-  // Right-click dives
+  // Clicking first bubble appends phrase, pops it, and leaves p2
+  await act(async () => { bubbles[0].click() })
+  assert.deepEqual(appliedLog, ['p1'])
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 260)) })
+  assert.deepEqual(
+    [...mount.querySelectorAll('[data-shore-phrase]')].map(b => b.getAttribute('data-shore-phrase')),
+    ['p2'],
+  )
+
+  // Undo (appliedIds clears p1) restores p1 bubble cleanly
+  await act(async () => {
+    applied = []
+    draftRev += 1
+    composerSnap = { ...composerSnap, draftRev, appliedIds: applied }
+    emitComposer()
+  })
+  assert.deepEqual(
+    [...mount.querySelectorAll('[data-shore-phrase]')].map(b => b.getAttribute('data-shore-phrase')),
+    ['p1', 'p2'],
+  )
+
+  // Right-click dives the on-duty whale
   await act(async () => {
     shore.dispatchEvent(new dom.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
   })
