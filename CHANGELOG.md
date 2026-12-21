@@ -4,10 +4,10 @@ All notable changes to `@miorin/dsh-whale-post` are documented in this file.
 
 ## Unreleased
 
-- Persisted all active whale positions (`x`, `y`, `offsetX`, `facing`, `pinnedByUser`),
-  physical properties (`scale`, `spacing`, and in-flight glide/swim physics), interaction counts,
-  dismissed buoy state, and recent spawn history in browser `localStorage` (`dsh.whale-post.pond-state.v1`)
-  so whales survive closing and reopening sessions, page reloads, and panel switches cleanly.
+- Persisted active whale positions (`x`, `y`, `offsetX`, `facing`, `pinnedByUser`),
+  physical properties (`scale`, `spacing`), interaction counts, dismissed buoy state,
+  and recent spawn history in browser `localStorage` (`dsh.whale-post.pond-state.v1`),
+  settling mid-glide drags cleanly on panel switch or `pagehide` so whales survive reopening sessions.
 - Added optional companion integration with `@miorin/dsh-quick-phrases` (`quickPhrases` v1 weak runtime service):
   when handoff is enabled, grazing the glowing upper-right composer corner summons a regular free-roaming
   `kind: 'phrases'` whale near the corner (sharing full drag, pet, pat, size jitter,

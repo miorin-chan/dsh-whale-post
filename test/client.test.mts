@@ -2434,20 +2434,8 @@ test('pond state store validates payloads, deduplicates identical writes, clears
   const store = plugin.createPondStateStore(trackedStorage)
   assert.equal(store.load(), null)
 
-  const sampleMotion = {
-    phase: 'swimming' as const,
-    x: 240, y: 310, vx: 120, vy: -15,
-    rot: 4.5, vrot: -12, lift: -2.1, vlift: 3.4, sx: 1.03, sy: 0.98,
-    facing: 'right' as const, coastElapsed: 0.12, savedAt: 5000,
-    swim: {
-      sx: 120, sy: 310, tx: 360, ty: 310, m0x: 40, m0y: 0,
-      pause: 0.075, dur: 0.9, cycles: 2, amp: 10, sideSign: 1 as const, elapsed: 0.25,
-    },
-  }
   const validState = {
     version: 1 as const,
-    savedAt: 5000,
-    nextVisitorSeq: 4,
     recentSpawns: [{ x: 380, y: 200 }, { x: 1320, y: 460 }],
     dismissed: ['approvals:hidden-1'],
     whales: [
@@ -2455,22 +2443,19 @@ test('pond state store validates payloads, deduplicates identical writes, clears
         kind: 'request' as const,
         key: 'approvals:1',
         slot: { x: 380, y: 200, offsetX: -470, facing: 'right' as const },
-        scale: 1.15, spacing: 0.84, emergedAt: 4200, pinnedByUser: true, interactedViaPond: true,
+        scale: 1.15, spacing: 0.84, pinnedByUser: true, interactedViaPond: true,
       },
       {
         kind: 'visitor' as const,
         key: 'dsh-whale-post:visitor:3',
         slot: { x: 1320, y: 460, offsetX: 470, facing: 'left' as const },
-        scale: 0.86, spacing: 1.18, emergedAt: 4400, pinnedByUser: true,
-        petCount: 2, patCount: 1, lastInteraction: 'pat' as const,
-        motion: sampleMotion,
+        scale: 0.86, spacing: 1.18, pinnedByUser: true, petCount: 2, patCount: 1,
       },
       {
         kind: 'phrases' as const,
         key: plugin.PHRASES_WHALE_KEY,
         slot: { x: 1280, y: 600, offsetX: 430, facing: 'left' as const },
-        scale: 1.04, spacing: 0.96, emergedAt: 4600, pinnedByUser: false,
-        petCount: 0, patCount: 1, lastInteraction: 'pat' as const,
+        scale: 1.04, spacing: 0.96, pinnedByUser: false, petCount: 0, patCount: 1,
       },
     ],
   }
@@ -2479,31 +2464,10 @@ test('pond state store validates payloads, deduplicates identical writes, clears
   assert.equal(setCalls, 1)
   assert.deepEqual(plugin.createPondStateStore(trackedStorage).load(), validState)
 
-  // Static state (without active motion) deduplicates writes even if savedAt advances
-  const staticState = {
-    ...validState,
-    whales: validState.whales.map(w => {
-      const { motion: _drop, ...rest } = w
-      return rest
-    }),
-  }
-  assert.equal(store.save(staticState), true)
-  const callsAfterStatic = setCalls
-  assert.equal(store.save({ ...staticState, savedAt: 99_999 }), true)
-  assert.equal(setCalls, callsAfterStatic, 'identical static pond skips redundant localStorage writes')
-
-  // State with active motion DOES persist updated motion timestamps
+  // Identical state skips redundant localStorage writes; empty state clears the key
   assert.equal(store.save(validState), true)
-  const callsWithMotion = setCalls
-  assert.equal(store.save({
-    ...validState,
-    savedAt: 5250,
-    whales: validState.whales.map(w => (w.motion ? { ...w, motion: { ...w.motion, savedAt: 5250 } } : w)),
-  }), true)
-  assert.equal(setCalls, callsWithMotion + 1)
-
-  // Saving completely empty state clears storage cleanly
-  assert.equal(store.save({ version: 1, savedAt: 6000, nextVisitorSeq: 1, recentSpawns: [], dismissed: [], whales: [] }), true)
+  assert.equal(setCalls, 1)
+  assert.equal(store.save({ version: 1, recentSpawns: [], dismissed: [], whales: [] }), true)
   assert.equal(removeCalls, 1)
   assert.equal(trackedStorage.getItem(plugin.POND_STATE_STORAGE_KEY), null)
 
@@ -2511,40 +2475,25 @@ test('pond state store validates payloads, deduplicates identical writes, clears
   trackedStorage.setItem(plugin.POND_STATE_STORAGE_KEY, '{broken json')
   assert.equal(store.load(), null)
   for (const bad of [
-    null,
-    'string',
-    [],
-    { version: 2, savedAt: 1, nextVisitorSeq: 1, recentSpawns: [], dismissed: [], whales: [] },
-    { version: 1, savedAt: -1, nextVisitorSeq: 1, recentSpawns: [], dismissed: [], whales: [] },
-    { version: 1, savedAt: 1, nextVisitorSeq: 0, recentSpawns: [], dismissed: [], whales: [] },
-    { version: 1, savedAt: 1, nextVisitorSeq: 1, recentSpawns: null, dismissed: [], whales: [] },
+    null, 'string', [],
+    { version: 2, recentSpawns: [], dismissed: [], whales: [] },
+    { version: 1, recentSpawns: null, dismissed: [], whales: [] },
   ]) {
     assert.equal(plugin.parsePersistedPondState(bad), null)
   }
 
-  // Filter malformed whale entries and invalid motion while keeping valid siblings
+  // Filter invalid whale entries and duplicates while keeping valid siblings
   const mixed = plugin.parsePersistedPondState({
     version: 1,
-    savedAt: 1000,
-    nextVisitorSeq: 2,
     recentSpawns: [{ x: 400, y: 300 }, { x: Number.NaN, y: 10 }],
     dismissed: ['approvals:a', '', 'approvals:a'],
     whales: [
-      { kind: 'phrases', key: 'wrong-key', slot: { x: 400, y: 300, offsetX: 0, facing: 'left' }, scale: 1, spacing: 1, emergedAt: 1, pinnedByUser: false, petCount: 0, patCount: 0, lastInteraction: null },
-      { kind: 'visitor', key: 'bad-scale', slot: { x: 400, y: 300, offsetX: 0, facing: 'left' }, scale: 0, spacing: 1, emergedAt: 1, pinnedByUser: false, petCount: 0, patCount: 0, lastInteraction: null },
-      { kind: 'visitor', key: 'bad-facing', slot: { x: 400, y: 300, offsetX: 0, facing: 'up' }, scale: 1, spacing: 1, emergedAt: 1, pinnedByUser: false, petCount: 0, patCount: 0, lastInteraction: null },
-      { kind: 'request', key: 'missing-interacted', slot: { x: 400, y: 300, offsetX: 0, facing: 'left' }, scale: 1, spacing: 1, emergedAt: 1, pinnedByUser: false },
-      {
-        kind: 'visitor', key: 'dsh-whale-post:visitor',
-        slot: { x: 380, y: 240, offsetX: -470, facing: 'right' },
-        scale: 1.1, spacing: 0.9, emergedAt: 500, pinnedByUser: true, petCount: 1, patCount: 0, lastInteraction: 'pet',
-        motion: { phase: 'dragging', x: 380, y: 240 }, // invalid motion phase should drop motion only
-      },
-      {
-        kind: 'visitor', key: 'dsh-whale-post:visitor', // duplicate key ignored
-        slot: { x: 900, y: 500, offsetX: 50, facing: 'left' },
-        scale: 1, spacing: 1, emergedAt: 600, pinnedByUser: false, petCount: 0, patCount: 0, lastInteraction: null,
-      },
+      { kind: 'phrases', key: 'wrong-key', slot: { x: 400, y: 300, offsetX: 0, facing: 'left' }, scale: 1, spacing: 1, pinnedByUser: false, petCount: 0, patCount: 0 },
+      { kind: 'visitor', key: 'bad-scale', slot: { x: 400, y: 300, offsetX: 0, facing: 'left' }, scale: 0, spacing: 1, pinnedByUser: false, petCount: 0, patCount: 0 },
+      { kind: 'visitor', key: 'bad-facing', slot: { x: 400, y: 300, offsetX: 0, facing: 'up' }, scale: 1, spacing: 1, pinnedByUser: false, petCount: 0, patCount: 0 },
+      { kind: 'request', key: 'missing-interacted', slot: { x: 400, y: 300, offsetX: 0, facing: 'left' }, scale: 1, spacing: 1, pinnedByUser: false },
+      { kind: 'visitor', key: 'dsh-whale-post:visitor', slot: { x: 380, y: 240, offsetX: -470, facing: 'right' }, scale: 1.1, spacing: 0.9, pinnedByUser: true, petCount: 1, patCount: 0 },
+      { kind: 'visitor', key: 'dsh-whale-post:visitor', slot: { x: 900, y: 500, offsetX: 50, facing: 'left' }, scale: 1, spacing: 1, pinnedByUser: false, petCount: 0, patCount: 0 },
     ],
   })
   assert.ok(mixed)
@@ -2552,80 +2501,31 @@ test('pond state store validates payloads, deduplicates identical writes, clears
   assert.deepEqual(mixed.dismissed, ['approvals:a'])
   assert.equal(mixed.whales.length, 1)
   assert.equal(mixed.whales[0]!.key, 'dsh-whale-post:visitor')
-  assert.equal(mixed.whales[0]!.motion, undefined, 'invalid motion dropped without discarding valid whale position/physics')
-
-  // Reject invalid motion payloads directly
-  assert.equal(plugin.parsePersistedMotion({ ...sampleMotion, phase: 'swimming', swim: null }), undefined)
-  assert.equal(plugin.parsePersistedMotion({ ...sampleMotion, phase: 'coasting', swim: sampleMotion.swim }), undefined)
-  assert.equal(plugin.parsePersistedMotion({ ...sampleMotion, swim: { ...sampleMotion.swim, dur: 0 } }), undefined)
-  assert.equal(plugin.parsePersistedMotion({ ...sampleMotion, sx: -1 }), undefined)
 
   // Storage quota failure returns false without throwing
-  const failing = plugin.createPondStateStore(makeMemoryStorage(true))
-  assert.equal(failing.save(validState), false)
+  assert.equal(plugin.createPondStateStore(makeMemoryStorage(true)).save(validState), false)
 })
 
-test('motion physics snapshots active drags non-destructively, resumes mid-flight after brief reload, and catches up after long closure', () => {
-  const geom: PondGeometry = {
-    width: 1440, height: 900,
-    safeLeft: 334, safeRight: 1386, safeTop: 94, safeBottom: 838,
-    contentLeft: 498, contentRight: 1222, narrow: false,
-    obstacle: { left: 460, top: 720, right: 1260, bottom: 900 },
-  }
+test('projectedRestPoint estimates coast, swim-back, and drag destinations cleanly for unload settling', () => {
+  const drag = plugin.createDragMotion({ x: 400, y: 300 }, { x: 400, y: 300 }, 0)
+  assert.deepEqual(plugin.projectedRestPoint(drag, WIDE_GEOM), { x: 400, y: 300 })
 
-  // 1) Snapshotting an active drag does NOT mutate the live drag state, and captures releasable kinematics
-  const liveDrag = plugin.createDragMotion({ x: 420, y: 360 }, { x: 140, y: 360 }, 0)
-  let t = 0
-  for (let i = 0; i < 15; i++) {
-    t += 16.67
-    plugin.updateDragTarget(liveDrag, { x: 140, y: 360 }, geom, t)
-    plugin.stepWhaleMotion(liveDrag, t, geom, [], 'margin', false)
-  }
-  const dragSnap = plugin.snapshotMotionForPersist(liveDrag, geom, [], t + 90, 2000, 'margin', false)
-  assert.equal(liveDrag.phase, 'dragging', 'snapshotting never mutates active drag')
-  assert.equal(dragSnap.phase, 'swimming', 'paused drag over sidebar snapshots as swim-back')
-  assert.ok(dragSnap.swim && dragSnap.swim.tx >= geom.safeLeft)
+  const coast = plugin.createDragMotion({ x: 400, y: 300 }, { x: 400, y: 300 }, 0)
+  coast.phase = 'coasting'
+  coast.vx = 580
+  coast.vy = -290
+  const coastEnd = plugin.projectedRestPoint(coast, WIDE_GEOM)
+  assert.ok(Math.abs(coastEnd.x - 500) < 1 && Math.abs(coastEnd.y - 250) < 1)
 
-  // 2) Brief reload (120ms elapsed) advances along the swim curve and returns live motion to resume
-  const brief = plugin.restoreWhaleMotion(dragSnap, geom, [], 500, 120, 'margin', false, false)
-  assert.ok(brief.motion && brief.motion.phase === 'swimming')
-  assert.ok(brief.motion.swim!.elapsed > dragSnap.swim!.elapsed)
-  assert.equal(brief.motion.lastStepTs, 500)
-
-  // 3) Long closure (10s elapsed) completes coast + swim-back to a valid final landing spot
-  const flick = plugin.createDragMotion({ x: 450, y: 420 }, { x: 300, y: 420 }, 0)
-  flick.x = 300; flick.y = 420; flick.vx = -640; flick.pvx = -720; flick.lastInputTs = 90
-  plugin.releaseDragMotion(flick, geom, [], 100, 'margin', false)
-  const flickSnap = plugin.serializeWhaleMotion(flick, 3000)!
-  assert.equal(flickSnap.phase, 'coasting')
-  const settled = plugin.restoreWhaleMotion(flickSnap, geom, [], 900, 10_000, 'margin', false, false)
-  assert.equal(settled.motion, null)
-  assert.ok(settled.finalPoint && plugin.isAllowedRestPoint(settled.finalPoint, geom, [], 'margin', false))
-
-  // 4) Layout change (Session Panel opens over old swim target) replans swim target cleanly
-  const withAside: PondGeometry = {
-    ...geom,
-    asideObstacle: { left: 1118, top: 74, right: 1446, bottom: 380 },
-  }
-  const blockedSwim = {
-    ...dragSnap,
-    x: 1260, y: 200,
-    swim: { ...dragSnap.swim!, sx: 1260, sy: 200, tx: 1300, ty: 200, elapsed: 0.1 },
-  }
-  const replanned = plugin.restoreWhaleMotion(blockedSwim, withAside, [], 100, 50, 'margin', false, false)
-  assert.ok(replanned.motion?.swim)
-  assert.equal(plugin.insideObstacle({ x: replanned.motion.swim.tx, y: replanned.motion.swim.ty }, withAside.asideObstacle), false)
-
-  // 5) Reduced-motion restore settles immediately into safe water
-  const reduced = plugin.restoreWhaleMotion(flickSnap, geom, [], 100, 0, 'margin', false, true)
-  assert.equal(reduced.motion, null)
-  assert.ok(reduced.finalPoint && plugin.isAllowedRestPoint(reduced.finalPoint, geom, [], 'margin', false))
+  const swim = plugin.createDragMotion({ x: 120, y: 300 }, { x: 120, y: 300 }, 0)
+  plugin.startSwimBack(swim, WIDE_GEOM, [], 'margin', false)
+  assert.deepEqual(plugin.projectedRestPoint(swim, WIDE_GEOM), { x: swim.swim!.tx, y: swim.swim!.ty })
 })
 
 test('lifecycle persists and restores all whale positions, physical properties, interactions, dismissed buoy, and layout reprojection across restart', () => {
   const storage = makeMemoryStorage()
   let clock = 10_000
-  let randQueue = [0.9, 0.1, 0.2, 0.8, 0.75, 0.25, 0.6, 0.4, 0.3, 0.7]
+  const randQueue = [0.9, 0.1, 0.2, 0.8, 0.75, 0.25, 0.6, 0.4, 0.3, 0.7]
   const nextRand = () => (randQueue.length ? randQueue.shift()! : 0.5)
 
   const sidebarClosed: PondGeometry = {
@@ -2725,7 +2625,6 @@ test('lifecycle persists and restores all whale positions, physical properties, 
   assert.equal(restoredV1.pinnedByUser, true)
   assert.equal(restoredV1.petCount, 2)
   assert.equal(restoredV1.patCount, 1)
-  assert.equal(restoredV1.lastInteraction, 'pat')
   assert.equal(restoredV1.interactionTick, 0, 'restored petted whale does not replay reaction burst on mount')
   assert.equal(restoredV2.scale, expectedV2.scale)
   assert.equal(restoredV2.spacing, expectedV2.spacing)
@@ -2785,8 +2684,7 @@ test('lifecycle persists and restores all whale positions, physical properties, 
   // Dismissing a visitor immediately removes it from storage (even if closing mid-dive!)
   life2.dismissVisitor(expectedV1.key)
   assert.equal(life2.getSnapshot().whales.find(w => w.key === expectedV1.key)?.phase, 'feedback-petted')
-  const rawMidDive = plugin.createPondStateStore(storage).load()!
-  assert.equal(rawMidDive.whales.some(w => w.key === expectedV1.key), false, 'exiting whale is excluded from persistence immediately')
+  assert.equal(plugin.createPondStateStore(storage).load()!.whales.some(w => w.key === expectedV1.key), false)
 
   // Advance past request grace period -> unseen r-gone is garbage-collected from storage
   clock += 20_000
@@ -2794,8 +2692,7 @@ test('lifecycle persists and restores all whale positions, physical properties, 
     feed: makeFeed([r1, r2]), prefs, geom: sidebarOpen, currentSessionId: undefined,
     surfaceReady: true, conversationActive: true, phrasesEnabled: true, phrasesConnected: true,
   })
-  const afterGrace = plugin.createPondStateStore(storage).load()!
-  assert.equal(afterGrace.whales.some(w => w.key === rGone.key), false)
+  assert.equal(plugin.createPondStateStore(storage).load()!.whales.some(w => w.key === rGone.key), false)
   life2.dispose()
 
   // --- Session 3: dragOverridesZone keeps manual placement over sidebar across restart ---
@@ -2817,7 +2714,7 @@ test('lifecycle persists and restores all whale positions, physical properties, 
   lifeOv2.dispose()
 })
 
-test('PondOverlay persists whales, scales, pets, and in-flight motion across panel switches and full session reopen', async t => {
+test('PondOverlay persists whales, scales, pets, and mid-glide drop positions across panel switches and full session reopen', async t => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 5000 })
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
     url: 'http://localhost/', pretendToBeVisual: true,
@@ -2915,7 +2812,7 @@ test('PondOverlay persists whales, scales, pets, and in-flight motion across pan
     return { container, render, connectPhrases, summonPhrases: () => act(async () => { summonPhrasesCb?.() }), unmount }
   }
 
-  // Session 1 (no Activity Hub, casualVisit='off'): enable sizeJitter, summon 1 visitor + phrases whale, pet, drag mid-glide
+  // Session 1 (no Activity Hub, casualVisit='off'): enable sizeJitter, summon 1 visitor + phrases whale, pet, flick + pagehide
   const s1 = mountSession()
   await s1.render(null)
   await s1.connectPhrases()
@@ -2933,7 +2830,6 @@ test('PondOverlay persists whales, scales, pets, and in-flight motion across pan
   const phScale1 = ph1.querySelector<HTMLButtonElement>('.dwp-btn')!.style.getPropertyValue('--dwp-scale')
   assert.ok(visScale1 && phScale1, 'both whales carry jittered scales')
 
-  // Pet the visitor and double-click pat the phrases whale
   await act(async () => {
     vis1.querySelector<HTMLButtonElement>('.dwp-btn')!.click()
     ph1.querySelector<HTMLButtonElement>('.dwp-btn')!.dispatchEvent(new dom.window.MouseEvent('dblclick', { bubbles: true }))
@@ -2941,8 +2837,6 @@ test('PondOverlay persists whales, scales, pets, and in-flight motion across pan
   assert.equal(vis1.getAttribute('data-pet-count'), '1')
   assert.equal(ph1.getAttribute('data-pat-count'), '1')
 
-  // Simulate pointer drag + flick into coasting (two moves across frames so spring & flick velocity build),
-  // then fire pagehide + unmount (closing session mid-glide!)
   const startLeft = Number.parseFloat(vis1.style.left)
   const startTop = Number.parseFloat(vis1.style.top)
   const dir = startLeft > 720 ? -1 : 1
@@ -2963,15 +2857,14 @@ test('PondOverlay persists whales, scales, pets, and in-flight motion across pan
   const savedAfterDrag = plugin.createPondStateStore(dom.window.localStorage).load()!
   assert.equal(savedAfterDrag.whales.length, 2)
   const savedVis = savedAfterDrag.whales.find(w => w.kind === 'visitor')!
-  assert.ok(savedVis.motion, 'in-flight coast/swim physics captured into localStorage on release/pagehide')
-  assert.ok(Math.hypot(savedVis.motion.vx, savedVis.motion.vy) > 50, 'persisted motion retains non-zero flick velocity')
+  assert.equal(savedVis.pinnedByUser, true)
+  assert.ok(Math.hypot(savedVis.slot.x - startLeft, savedVis.slot.y - startTop) >= 20, 'pagehide settles mid-glide destination into storage')
 
   const phLeft1 = ph1.style.left
   const phTop1 = ph1.style.top
   await s1.unmount()
 
-  // Simulate reopening DSH 10 seconds later: motion catches up cleanly and all whales restore without Activity Hub!
-  t.mock.timers.tick(10_000)
+  // Reopen DSH: all whales restore silently without Activity Hub at exact persisted positions, scales, and pet counts
   const s2 = mountSession()
   await s2.render(null)
   await s2.connectPhrases()
@@ -2979,16 +2872,14 @@ test('PondOverlay persists whales, scales, pets, and in-flight motion across pan
 
   const vis2 = s2.container.querySelector<HTMLElement>('[data-whale-kind="visitor"]')!
   const ph2 = s2.container.querySelector<HTMLElement>('[data-whale-kind="phrases"]')!
-  assert.ok(vis2 && ph2, 'both visitor and phrases whales restore cleanly after full session reopen')
+  assert.ok(vis2 && ph2)
   assert.equal(vis2.getAttribute('data-phase'), 'floating')
   assert.equal(vis2.getAttribute('data-pet-count'), '1')
   assert.equal(vis2.getAttribute('data-petted'), 'true')
-  assert.equal(vis2.querySelector('[data-burst-kind]'), null, 'does not replay pet heart burst on reopen')
+  assert.equal(vis2.querySelector('[data-burst-kind]'), null)
+  assert.equal(vis2.style.left, `${savedVis.slot.x}px`)
+  assert.equal(vis2.style.top, `${savedVis.slot.y}px`)
   assert.equal(vis2.querySelector<HTMLButtonElement>('.dwp-btn')!.style.getPropertyValue('--dwp-scale'), visScale1)
-  assert.ok(
-    Math.hypot(Number.parseFloat(vis2.style.left) - startLeft, Number.parseFloat(vis2.style.top) - startTop) >= 20,
-    'dragged whale settled near its glide destination rather than snapping back',
-  )
 
   assert.equal(ph2.getAttribute('data-phase'), 'floating')
   assert.equal(ph2.getAttribute('data-pat-count'), '1')
@@ -2996,31 +2887,29 @@ test('PondOverlay persists whales, scales, pets, and in-flight motion across pan
   assert.equal(ph2.style.top, phTop1)
   assert.equal(ph2.querySelector<HTMLButtonElement>('.dwp-btn')!.style.getPropertyValue('--dwp-scale'), phScale1)
 
-  // Mid-glide panel switch ('plugins' -> back to conversation after 40ms) resumes live coasting/swimming cleanly
+  // Mid-glide panel switch ('plugins' -> back) settles the flicked whale instead of snapping back
   const vis2StartX = Number.parseFloat(vis2.style.left)
   const vis2StartY = Number.parseFloat(vis2.style.top)
   const vis2Btn = vis2.querySelector<HTMLButtonElement>('.dwp-btn')!
   const dir2 = vis2StartX > 720 ? -1 : 1
   await act(async () => {
     vis2Btn.dispatchEvent(new dom.window.MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: vis2StartX, clientY: vis2StartY }))
-    vis2Btn.dispatchEvent(new dom.window.MouseEvent('pointermove', { bubbles: true, clientX: vis2StartX + dir2 * 20, clientY: vis2StartY }))
+    vis2Btn.dispatchEvent(new dom.window.MouseEvent('pointermove', { bubbles: true, clientX: vis2StartX + dir2 * 20, clientY: vis2StartY + 12 }))
   })
   await act(async () => { t.mock.timers.tick(32) })
   await act(async () => {
-    vis2Btn.dispatchEvent(new dom.window.MouseEvent('pointermove', { bubbles: true, clientX: vis2StartX + dir2 * 160, clientY: vis2StartY }))
+    vis2Btn.dispatchEvent(new dom.window.MouseEvent('pointermove', { bubbles: true, clientX: vis2StartX + dir2 * 160, clientY: vis2StartY + 48 }))
   })
   await act(async () => { t.mock.timers.tick(32) })
   await act(async () => {
-    vis2Btn.dispatchEvent(new dom.window.MouseEvent('pointerup', { bubbles: true, button: 0, clientX: vis2StartX + dir2 * 160, clientY: vis2StartY }))
+    vis2Btn.dispatchEvent(new dom.window.MouseEvent('pointerup', { bubbles: true, button: 0, clientX: vis2StartX + dir2 * 160, clientY: vis2StartY + 48 }))
   })
   await s2.render('plugins')
-  assert.equal(s2.container.querySelector('[data-dsh-whale-post]'), null)
-  await act(async () => { t.mock.timers.tick(40) })
   await s2.render(null)
-  const resumedVis = s2.container.querySelector<HTMLElement>('[data-whale-kind="visitor"]')!
+  const settledVis = s2.container.querySelector<HTMLElement>('[data-whale-kind="visitor"]')!
   assert.ok(
-    resumedVis.getAttribute('data-coasting') === 'true' || resumedVis.getAttribute('data-swimming') === 'true',
-    'brief panel switch resumes in-flight coast/swim motion instead of aborting it',
+    Math.hypot(Number.parseFloat(settledVis.style.left) - vis2StartX, Number.parseFloat(settledVis.style.top) - vis2StartY) >= 20,
+    'panel switch mid-glide commits destination instead of snapping back',
   )
 
   await s2.unmount()
