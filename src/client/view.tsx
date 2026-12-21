@@ -11,8 +11,8 @@ import type { NS } from './locale.js'
 import { PhraseThoughtBubbles } from './phrase-bubbles.js'
 import type { CompatibleQuickPhrases, PhrasesBridge } from './phrases-client.js'
 import {
-  buoyPosition, collectObservableLayoutBoxes, dragBounds, findMainChatAsideSlot, findReturnTarget,
-  isAllowedRestPoint, measurePondGeometry, sameGeometry,
+  buoyPosition, collectObservableLayoutBoxes, dragBounds, findMainChatAsideSlot, findMainComposerSlot,
+  findReturnTarget, isAllowedRestPoint, measurePondGeometry, sameGeometry,
   type Point, type PondGeometry,
 } from './pond-layout.js'
 import type { PondStateStore } from './pond-storage.js'
@@ -953,7 +953,7 @@ export function PondOverlay({ ctx, bridge, phrasesBridge, prefsStore, pondStorag
     const readFilterSession = () => prefsStore.getSnapshot().onlyOtherSessions ? readMainSession() : undefined
 
     const applyLayout = (): PondGeometry => {
-      if (!observedAside?.isConnected || !observedContent?.isConnected) rebindObservers()
+      if (!observedAside?.isConnected || !observedContent?.isConnected || !observedComposer?.isConnected) rebindObservers()
       const next = measurePondGeometry()
       const changed = !sameGeometry(layout, next)
       layout = next
@@ -975,6 +975,7 @@ export function PondOverlay({ ctx, bridge, phrasesBridge, prefsStore, pondStorag
     const observedBoxes = new Set<Element>()
     let observedAside: Element | null = null
     let observedContent: Element | null = null
+    let observedComposer: Element | null = null
 
     const readPhrasesEnabled = () => {
       if (!phrasesService) return false
@@ -1025,6 +1026,7 @@ export function PondOverlay({ ctx, bridge, phrasesBridge, prefsStore, pondStorag
         for (const el of next) if (!observedBoxes.has(el)) { ro.observe(el); observedBoxes.add(el) }
       }
       const aside = findMainChatAsideSlot(document)
+      const composer = findMainComposerSlot(document)
       const content = aside?.closest('[data-conversation-content]')
         ?? document.querySelector('[data-conversation-content][data-conversation-variant="main"]')
         ?? document.querySelector('[data-conversation-content]')
@@ -1032,13 +1034,15 @@ export function PondOverlay({ ctx, bridge, phrasesBridge, prefsStore, pondStorag
         observedAside?.removeEventListener('animationend', onAsideAnimationEnd)
         aside?.addEventListener('animationend', onAsideAnimationEnd)
       }
-      if (mo && (aside !== observedAside || content !== observedContent)) {
+      if (mo && (aside !== observedAside || content !== observedContent || composer !== observedComposer)) {
         mo.disconnect()
         if (aside) mo.observe(aside, { childList: true })
+        if (composer) mo.observe(composer, { childList: true })
         if (content) mo.observe(content, { attributes: true, attributeFilter: ['data-content-phase', 'data-conversation-session'] })
       }
       observedAside = aside
       observedContent = content
+      observedComposer = composer
     }
     const stopFeed = hub?.feed.subscribe(schedule)
     const stopSessions = ctx.sessions.list.subscribe(() => {

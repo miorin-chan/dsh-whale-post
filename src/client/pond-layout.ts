@@ -91,9 +91,37 @@ function visibleBoxesOf(el: Element | null): Element[] {
   return boxes
 }
 
-/** Measure an element even when DSH wraps it in nested `display: contents` anchors (0x0 rect). */
-function measureElementBox(el: Element | null): Box | null {
-  const boxes = visibleBoxesOf(el)
+function isTransparentColor(color: string | undefined): boolean {
+  if (!color) return true
+  const c = color.trim().toLowerCase()
+  if (c === 'transparent' || c === 'rgba(0, 0, 0, 0)') return true
+  const alpha = /[,/]\s*([\d.]+%?)\s*\)$/.exec(c)
+  return !!alpha && Number.parseFloat(alpha[1]) === 0
+}
+
+function hasPaintedSurface(el: Element): boolean {
+  const cs = el.ownerDocument?.defaultView?.getComputedStyle?.(el)
+  if (!cs) return false
+  if (!isTransparentColor(cs.backgroundColor)) return true
+  if (cs.backgroundImage && cs.backgroundImage !== 'none') return true
+  if (cs.boxShadow && cs.boxShadow !== 'none') return true
+  const sides = [
+    [cs.borderTopWidth, cs.borderTopStyle],
+    [cs.borderRightWidth, cs.borderRightStyle],
+    [cs.borderBottomWidth, cs.borderBottomStyle],
+    [cs.borderLeftWidth, cs.borderLeftStyle],
+  ] as const
+  return sides.some(([w, s]) => !!w && Number.parseFloat(w) > 0 && !!s && s !== 'none' && s !== 'hidden')
+}
+
+function hasDirectText(el: Element): boolean {
+  for (const node of Array.from(el.childNodes)) {
+    if (node.nodeType === 3 && (node.textContent?.trim().length ?? 0) > 0) return true
+  }
+  return false
+}
+
+function unionRect(boxes: readonly Element[]): Box | null {
   if (boxes.length === 0) return null
   let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity
   for (const box of boxes) {
@@ -105,6 +133,42 @@ function measureElementBox(el: Element | null): Box | null {
   }
   return left < right && top < bottom ? { left, top, right, bottom } : null
 }
+
+/**
+ * Resolve the actual visible cards inside `conversation.composer`.
+ * In active conversations DSH's `.composerStack`, `InputBar` `.root`, and takeover `.root`/`.frame`
+ * are full-width transparent flex containers centering narrower cards (`[data-composer-card]`,
+ * dock panels, or takeover `.card`). Unwrapping transparent wrappers whose visible children span a
+ * narrower horizontal footprint keeps open side wings usable beside the bottom-docked composer.
+ */
+function visibleComposerBoxes(el: Element | null, depth = 0): Element[] {
+  if (!el || isHiddenBox(el)) return []
+  const own = el.getBoundingClientRect()
+  if (own.width <= 1 || own.height <= 1) {
+    if (depth >= 10) return []
+    const boxes: Element[] = []
+    for (const child of Array.from(el.children)) boxes.push(...visibleComposerBoxes(child, depth + 1))
+    return boxes
+  }
+  if (
+    depth >= 10
+    || el.hasAttribute('data-composer-card')
+    || el.hasAttribute('data-composer-dock')
+    || el.children.length === 0
+    || hasDirectText(el)
+    || hasPaintedSurface(el)
+  ) {
+    return [el]
+  }
+  const childBoxes: Element[] = []
+  for (const child of Array.from(el.children)) childBoxes.push(...visibleComposerBoxes(child, depth + 1))
+  const childUnion = unionRect(childBoxes)
+  if (childUnion && (childUnion.right - childUnion.left) < own.width - 16) return childBoxes
+  return [el]
+}
+
+/** Measure an element even when DSH wraps it in nested `display: contents` anchors (0x0 rect). */
+const measureElementBox = (el: Element | null): Box | null => unionRect(visibleBoxesOf(el))
 
 const measureSlotBox = (doc: Document, selector: string): Box | null => measureElementBox(doc.querySelector(selector))
 
@@ -119,6 +183,10 @@ function findMainConversationElement(doc: Document, selector: string): HTMLEleme
 /** Locate the main conversation's `conversation.chat.aside` slot, ignoring embedded views and rightbars. */
 export const findMainChatAsideSlot = (doc: Document): HTMLElement | null =>
   findMainConversationElement(doc, '[data-slot="conversation.chat.aside"]')
+
+/** Locate the main conversation's `conversation.composer` slot, ignoring embedded views and rightbars. */
+export const findMainComposerSlot = (doc: Document): HTMLElement | null =>
+  findMainConversationElement(doc, '[data-slot="conversation.composer"]')
 
 /** Find real layout-box elements to watch with ResizeObserver (since `display: contents` never fires it). */
 export function collectObservableLayoutBoxes(doc: Document): Element[] {
@@ -140,9 +208,9 @@ export function collectObservableLayoutBoxes(doc: Document): Element[] {
   addElement(doc.querySelector('[data-slot="rightbar"]'), true)
   addElement(findMainChatAsideSlot(doc))
   addElement(findMainConversationElement(doc, '[data-chat-flow]'))
-  const seat = doc.querySelector('[data-composer-seat]')
+  const seat = findMainConversationElement(doc, '[data-composer-seat]')
   if (seat) targets.add(seat)
-  addElement(doc.querySelector('[data-slot="conversation.composer"]'))
+  for (const box of visibleComposerBoxes(findMainComposerSlot(doc))) targets.add(box)
   return [...targets]
 }
 
@@ -206,7 +274,7 @@ export function measurePondGeometry(doc: Document | null = typeof document === '
       measuredFlow = flow
     }
 
-    const comp = measureSlotBox(doc, '[data-slot="conversation.composer"]')
+    const comp = unionRect(visibleComposerBoxes(findMainComposerSlot(doc)))
     if (comp && comp.bottom - comp.top > 16) {
       const compBox: Box = {
         left: Math.round(comp.left) - 20,
@@ -222,7 +290,7 @@ export function measurePondGeometry(doc: Document | null = typeof document === '
       } else {
         // Blank/hero centered composer or wide viewport with open wings beside the composer:
         // keep the composer card itself as a 2D obstacle while leaving empty side shores open.
-        bottom = height - 24
+        bottom = height - 14
         obstacle = bottomDocked ? { ...compBox, bottom: height } : compBox
       }
     }

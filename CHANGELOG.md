@@ -4,6 +4,10 @@ All notable changes to `@miorin/dsh-whale-post` are documented in this file.
 
 ## Unreleased
 
+- Fixed bottom water-zone measurement in active conversations: unwrapped DSH's full-width transparent composer
+  and takeover flex containers (`.composerStack`, `InputBar` `.root`, and takeover wrappers)
+  to measure the centered input/dock/takeover cards inside the main conversation,
+  keeping the bottom left and right side wings open beside the bottom-docked composer.
 - Persisted active whale positions (`x`, `y`, `offsetX`, `facing`, `pinnedByUser`),
   physical properties (`scale`, `spacing`), interaction counts, dismissed buoy state,
   and recent spawn history in browser `localStorage` (`dsh.whale-post.pond-state.v1`),

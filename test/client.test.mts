@@ -952,6 +952,116 @@ test('wide bottom composer leaves open side wings, observable boxes skip display
   dom.window.close()
 })
 
+test('active full-width composer wrappers unwrap to centered card/dock/takeover and keep bottom side wings open', () => {
+  const dom = new JSDOM(
+    '<!doctype html><html><body>'
+    + '<div data-conversation-content="" data-conversation-variant="embedded">'
+    +   '<div data-composer-seat=""><div data-slot="conversation.composer"><div id="emb-card" data-composer-card=""></div></div></div>'
+    + '</div>'
+    + '<div id="main-panel"><div data-slot="main"><div id="main-inner">'
+    +   '<div data-conversation-content="" data-conversation-variant="main" data-content-phase="active">'
+    +     '<div id="chat-flow" data-chat-flow=""></div>'
+    +     '<div id="seat" data-composer-seat="">'
+    +       '<div data-slot="conversation.composer">'
+    +         '<div id="fallback" data-chain-overlay-fallback="conversation.composer">'
+    +           '<div id="composer-stack">'
+    +             '<div data-slot="conversation.input.dock"><div id="todo-card"></div></div>'
+    +             '<div data-slot="conversation.composer.bar">'
+    +               '<div id="inputbar-root">'
+    +                 '<div id="composer-card" data-composer-card=""><div id="card-inner"></div></div>'
+    +                 '<div id="composer-dock" data-composer-dock=""></div>'
+    +               '</div>'
+    +             '</div>'
+    +           '</div>'
+    +         '</div>'
+    +         '<div id="takeover-root" style="display: none;"><div id="takeover-card" style="background-color: rgb(255, 255, 255);"></div></div>'
+    +       '</div>'
+    +     '</div>'
+    +   '</div>'
+    + '</div></div></div>'
+    + '</body></html>',
+  )
+  Object.defineProperty(dom.window, 'innerWidth', { value: 1440, configurable: true })
+  Object.defineProperty(dom.window, 'innerHeight', { value: 813, configurable: true })
+  const zero = () => ({ left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 })
+  const box = (left: number, top: number, right: number, bottom: number) => () => ({ left, top, right, bottom, width: right - left, height: bottom - top })
+
+  for (const sel of [
+    '[data-slot="main"]', '[data-slot="conversation.composer"]', '[data-chain-overlay-fallback]',
+    '[data-slot="conversation.input.dock"]', '[data-slot="conversation.composer.bar"]',
+  ]) {
+    for (const el of dom.window.document.querySelectorAll(sel)) el.getBoundingClientRect = zero as never
+  }
+  dom.window.document.getElementById('emb-card')!.getBoundingClientRect = box(0, 680, 1440, 813) as never
+  dom.window.document.getElementById('main-panel')!.getBoundingClientRect = box(280, 0, 1440, 813) as never
+  dom.window.document.getElementById('main-inner')!.getBoundingClientRect = box(280, 0, 1440, 813) as never
+  dom.window.document.getElementById('chat-flow')!.getBoundingClientRect = box(485, 92, 1228, 300) as never
+  // Active-phase `.composerStack` and `InputBar .root` span the full main scrollBody width (1153px)
+  dom.window.document.getElementById('seat')!.getBoundingClientRect = box(280, 683, 1433, 813) as never
+  dom.window.document.getElementById('composer-stack')!.getBoundingClientRect = box(280, 683, 1433, 813) as never
+  dom.window.document.getElementById('inputbar-root')!.getBoundingClientRect = box(280, 683, 1433, 813) as never
+  dom.window.document.getElementById('todo-card')!.getBoundingClientRect = zero as never
+  dom.window.document.getElementById('composer-card')!.getBoundingClientRect = box(469, 683, 1244, 783) as never
+  // Narrow inner child inside card must never shrink the measured card box
+  dom.window.document.getElementById('card-inner')!.getBoundingClientRect = box(520, 690, 900, 740) as never
+  dom.window.document.getElementById('composer-dock')!.getBoundingClientRect = box(696, 783, 1017, 809) as never
+
+  const active = plugin.measurePondGeometry(dom.window.document)
+  assert.equal(active.safeBottom, 813 - 14 - plugin.WHALE_HALF_H, 'unwrapping full-width stack keeps bottom wings open')
+  assert.deepEqual(active.obstacle, { left: 449, top: 663, right: 1264, bottom: 813 })
+  // Bottom-left & bottom-right wings beside the input box are allowed in margin, free, and dock
+  assert.equal(plugin.isAllowedRestPoint({ x: 365, y: 745 }, active, [], 'margin'), true)
+  assert.equal(plugin.isAllowedRestPoint({ x: 1355, y: 745 }, active, [], 'margin'), true)
+  assert.equal(plugin.isAllowedRestPoint({ x: 1355, y: 745 }, active, [], 'free'), true)
+  assert.equal(plugin.isAllowedRestPoint({ x: 1355, y: 745 }, active, [], 'dock'), true)
+  // Directly over the composer card or context-meter dock remains disallowed
+  assert.equal(plugin.isAllowedRestPoint({ x: 856, y: 745 }, active, [], 'free'), false)
+  assert.equal(plugin.isAllowedRestPoint({ x: 856, y: 795 }, active, [], 'free'), false)
+
+  // collectObservableLayoutBoxes watches the real card & dock inside the main conversation
+  const boxes = plugin.collectObservableLayoutBoxes(dom.window.document)
+  assert.ok(boxes.includes(dom.window.document.getElementById('composer-card')!))
+  assert.ok(boxes.includes(dom.window.document.getElementById('composer-dock')!))
+  assert.ok(!boxes.includes(dom.window.document.getElementById('emb-card')!))
+
+  // Docked panel (e.g. TodoPanel/QueueDock) above the input card lifts obstacle.top while preserving side wings
+  dom.window.document.getElementById('todo-card')!.style.backgroundColor = 'rgb(255, 255, 255)'
+  dom.window.document.getElementById('todo-card')!.getBoundingClientRect = box(485, 620, 1228, 677) as never
+  dom.window.document.getElementById('composer-stack')!.getBoundingClientRect = box(280, 620, 1433, 813) as never
+  const withDock = plugin.measurePondGeometry(dom.window.document)
+  assert.equal(withDock.safeBottom, 813 - 14 - plugin.WHALE_HALF_H)
+  assert.equal(withDock.obstacle?.top, 600)
+  assert.equal(plugin.isAllowedRestPoint({ x: 1355, y: 745 }, withDock, [], 'margin'), true)
+  assert.equal(plugin.isAllowedRestPoint({ x: 856, y: 640 }, withDock, [], 'free'), false)
+
+  // Takeover overlay (Approval/Question panel): hidden fallback is skipped and full-width wrapper unwraps to centered card
+  dom.window.document.getElementById('fallback')!.style.display = 'none'
+  const takeoverRoot = dom.window.document.getElementById('takeover-root')!
+  takeoverRoot.style.display = 'flex'
+  takeoverRoot.getBoundingClientRect = box(280, 560, 1433, 813) as never
+  dom.window.document.getElementById('takeover-card')!.getBoundingClientRect = box(485, 568, 1228, 801) as never
+  const takeover = plugin.measurePondGeometry(dom.window.document)
+  assert.equal(takeover.safeBottom, 813 - 14 - plugin.WHALE_HALF_H)
+  assert.deepEqual(takeover.obstacle, { left: 465, top: 548, right: 1248, bottom: 813 })
+  assert.equal(plugin.isAllowedRestPoint({ x: 1355, y: 745 }, takeover, [], 'margin'), true)
+  assert.equal(plugin.isAllowedRestPoint({ x: 856, y: 700 }, takeover, [], 'free'), false)
+
+  // Narrow main column where side wings truly cannot fit a whale retreats safeBottom above the composer
+  dom.window.document.getElementById('fallback')!.style.display = 'contents'
+  takeoverRoot.style.display = 'none'
+  dom.window.document.getElementById('todo-card')!.getBoundingClientRect = zero as never
+  Object.defineProperty(dom.window, 'innerWidth', { value: 960, configurable: true })
+  dom.window.document.getElementById('main-panel')!.getBoundingClientRect = box(200, 0, 960, 813) as never
+  dom.window.document.getElementById('main-inner')!.getBoundingClientRect = box(200, 0, 960, 813) as never
+  dom.window.document.getElementById('composer-stack')!.getBoundingClientRect = box(200, 683, 952, 813) as never
+  dom.window.document.getElementById('inputbar-root')!.getBoundingClientRect = box(200, 683, 952, 813) as never
+  dom.window.document.getElementById('composer-card')!.getBoundingClientRect = box(216, 683, 936, 783) as never
+  const narrowMain = plugin.measurePondGeometry(dom.window.document)
+  assert.equal(narrowMain.safeBottom, 683 - 20 - plugin.WHALE_HALF_H)
+  assert.equal(narrowMain.obstacle, undefined)
+  dom.window.close()
+})
+
 test('drag spans full viewport and releasing in a disallowed zone swims back organically into safe water', () => {
   const geom: PondGeometry = {
     width: 1440, height: 900,
