@@ -1306,3 +1306,145 @@ test('casual visitor coexists with Activity Hub request whales and cleans up cle
   await tick(700)
   assert.equal(Boolean(container.querySelector('[data-whale-kind="visitor"]')), false)
 })
+
+test('eye blink controller steps open→half→closed→half→open, supports occasional double-blink & rare happy squint, and respects hidden/reduced-motion', test => {
+  test.mock.timers.enable({ apis: ['setTimeout'], now: 1000 })
+  const seen: string[] = []
+  let rand = 0.5
+  let hidden = false
+  let reduced = false
+  const ctrl = plugin.createEyeBlinkController({
+    onChange: eye => seen.push(eye),
+    random: () => rand,
+    isHidden: () => hidden,
+    isReducedMotion: () => reduced,
+  })
+
+  // Idle blink: random=0.5 waits 2800 + 0.5*3400 = 4500ms, then half(40) → closed(95) → half(45) → open
+  ctrl.setIdle(true)
+  test.mock.timers.tick(4499)
+  assert.deepEqual(seen, [])
+  test.mock.timers.tick(1)
+  assert.deepEqual(seen, ['half'])
+  test.mock.timers.tick(40)
+  assert.deepEqual(seen, ['half', 'closed'])
+  test.mock.timers.tick(95)
+  assert.deepEqual(seen, ['half', 'closed', 'half'])
+  test.mock.timers.tick(45)
+  assert.deepEqual(seen, ['half', 'closed', 'half', 'open'])
+
+  // Double-blink when roll < 0.18, never triple-blink
+  seen.length = 0
+  rand = 0.05 // 2800 + 170 = 2970ms, then double-blink after 150ms gap
+  ctrl.setIdle(false)
+  ctrl.setIdle(true)
+  for (const ms of [2970, 40, 95, 45]) test.mock.timers.tick(ms)
+  assert.deepEqual(seen, ['half', 'closed', 'half', 'open'])
+  for (const ms of [150, 40, 95, 45]) test.mock.timers.tick(ms)
+  assert.deepEqual(seen, ['half', 'closed', 'half', 'open', 'half', 'closed', 'half', 'open'])
+  seen.length = 0
+  test.mock.timers.tick(200)
+  assert.deepEqual(seen, [], 'double-blink does not chain into a third blink')
+
+  // Rare happy squint: majority rolls (>= 0.25 brief, >= 0.28 exit) do NOT trigger
+  rand = 0.5
+  assert.equal(ctrl.maybeHappy('brief'), false)
+  assert.equal(ctrl.maybeHappy('exit'), false)
+  assert.deepEqual(seen, [])
+
+  // Low roll triggers brief happy squint (half 35ms → happy 350ms → half 35ms → open)
+  rand = 0.1
+  assert.equal(ctrl.maybeHappy('brief'), true)
+  assert.deepEqual(seen, ['half'])
+  test.mock.timers.tick(35)
+  assert.deepEqual(seen, ['half', 'happy'])
+  test.mock.timers.tick(350)
+  assert.deepEqual(seen, ['half', 'happy', 'half'])
+  test.mock.timers.tick(35)
+  assert.deepEqual(seen, ['half', 'happy', 'half', 'open'])
+
+  // Exit happy squint holds across setIdle(false)
+  seen.length = 0
+  ctrl.setIdle(false)
+  assert.equal(ctrl.maybeHappy('exit'), true)
+  test.mock.timers.tick(40)
+  assert.deepEqual(seen, ['half', 'happy'])
+  ctrl.setIdle(false)
+  test.mock.timers.tick(1000)
+  assert.deepEqual(seen, ['half', 'happy'], 'exit happy squint stays held until dive finishes')
+
+  // Hidden tab pauses blinking and resumes when visible again
+  seen.length = 0
+  rand = 0.5
+  ctrl.setIdle(true)
+  hidden = true
+  ctrl.refreshVisibility()
+  test.mock.timers.tick(10_000)
+  assert.deepEqual(seen, ['open'], 'hidden tab resets to open and suppresses blinks')
+  hidden = false
+  ctrl.refreshVisibility()
+  test.mock.timers.tick(4500)
+  assert.deepEqual(seen, ['open', 'half'])
+
+  // Reduced motion suppresses both idle blinks and happy squints
+  seen.length = 0
+  reduced = true
+  ctrl.setIdle(false)
+  ctrl.setIdle(true)
+  rand = 0.01
+  assert.equal(ctrl.maybeHappy('brief'), false)
+  assert.equal(ctrl.maybeHappy('exit'), false)
+  test.mock.timers.tick(10_000)
+  assert.deepEqual(seen, ['open'], 'reduced motion suppresses all eye changes')
+
+  ctrl.dispose()
+})
+
+test('only whale-girl mounts eye patches, blinks via DOM attribute with zero React commits, and skips sticker-whale', async test => {
+  const { container, render, connect, publish, commits, tick } = mountPond(test, [makeRow('eye-1')])
+  const origRandom = Math.random
+  Math.random = () => 0.5
+  test.after(() => { Math.random = origRandom })
+
+  await render(null)
+  await connect()
+  // Default skin is whale-girl: 3 pre-mounted eye patches inside .dwp-sprite-box
+  const box = () => container.querySelector<HTMLElement>('.dwp-sprite-box')
+  assert.ok(box())
+  assert.equal(box()!.querySelectorAll('.dwp-eye-patch').length, 3)
+  assert.equal(box()!.getAttribute('data-eye'), null)
+
+  // Settle emerging (360ms) + emerge ripple cleanup (540ms), then verify blink steps with zero React commits
+  await tick(360)
+  await tick(200)
+  const beforeBlink = commits()
+  await tick(4300)
+  assert.equal(box()!.getAttribute('data-eye'), 'half')
+  await tick(40)
+  assert.equal(box()!.getAttribute('data-eye'), 'closed')
+  await tick(95)
+  assert.equal(box()!.getAttribute('data-eye'), 'half')
+  await tick(45)
+  assert.equal(box()!.getAttribute('data-eye'), null)
+  assert.equal(commits(), beforeBlink, 'blinking mutates data-eye directly with zero React commits')
+
+  // Switching to sticker-whale removes eye patches completely
+  await act(async () => {
+    container.querySelectorAll<HTMLButtonElement>('[data-dsh-whale-skin] [role="tab"]')[1]!.click()
+  })
+  assert.equal(box(), null, 'sticker-whale does not mount eye-blink patches')
+  assert.equal(container.querySelectorAll('.dwp-eye-patch').length, 0)
+
+  // Switching back to whale-girl restores eye patches; low random triggers happy exit held into diving
+  await act(async () => {
+    container.querySelectorAll<HTMLButtonElement>('[data-dsh-whale-skin] [role="tab"]')[0]!.click()
+  })
+  assert.ok(box())
+  Math.random = () => 0.1
+  await act(async () => { publish(makeRow('eye-1', { receipt: 'success', interactive: false })) })
+  await tick(40)
+  assert.equal(box()!.getAttribute('data-eye'), 'happy')
+  await tick(250)
+  assert.equal(container.querySelector('.dwp-whale')?.getAttribute('data-phase'), 'diving')
+  assert.equal(box()!.getAttribute('data-eye'), 'happy', 'happy squint stays held through dive')
+})

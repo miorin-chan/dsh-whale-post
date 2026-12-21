@@ -15,8 +15,9 @@ import {
 } from './pond-layout.js'
 import type { PreferencesStore, WhalePreferences } from './preferences.js'
 import type { SoundEngine } from './sound.js'
-import { STICKER_WHALE_SPRITE, WHALE_GIRL_SPRITE } from './sprites.js'
+import { STICKER_WHALE_SPRITE, WHALE_GIRL_EYES, WHALE_GIRL_SPRITE } from './sprites.js'
 import { OVERLAY_STYLES } from './styles.js'
+import { createEyeBlinkController, type EyeBlinkController } from './whale-blink.js'
 import {
   createWhaleLifecycle,
   type PondRipple,
@@ -38,6 +39,7 @@ const DRAG_THRESHOLD_PX = 6
 const LEFT_PET_DELAY_MS = 210
 const HOVER_HINT_DELAY_MS = 2000
 const HOVER_STILL_PX = 3
+const EYE_PATCH_ENTRIES = Object.entries(WHALE_GIRL_EYES)
 const HEART_PATH = 'M0 3.2C-.4 2.7-5.2-.3-5.2-3.1-5.2-4.9-3.8-6.1-2.2-6.1-1.1-6.1-.3-5.5 0-4.7.3-5.5 1.1-6.1 2.2-6.1 3.8-6.1 5.2-4.9 5.2-3.1 5.2-.3.4 2.7 0 3.2Z'
 const raf = (fn: FrameRequestCallback): number =>
   typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function'
@@ -51,10 +53,10 @@ const caf = (id: number): void => {
 const selectMainSessionId = (state: SessionListState): string | undefined =>
   Object.values(state.byId).find(s => (s.retainedBy.mainView ?? 0) > 0)?.id
 
-function resolveSprite(prefs: WhalePreferences): { src: string; custom: boolean } {
-  if (prefs.skin === 'sticker-whale') return { src: STICKER_WHALE_SPRITE, custom: false }
-  if (prefs.skin === 'custom' && prefs.customImage) return { src: prefs.customImage.dataUrl, custom: true }
-  return { src: WHALE_GIRL_SPRITE, custom: false }
+function resolveSprite(prefs: WhalePreferences): { src: string; custom: boolean; blinkable: boolean } {
+  if (prefs.skin === 'sticker-whale') return { src: STICKER_WHALE_SPRITE, custom: false, blinkable: false }
+  if (prefs.skin === 'custom' && prefs.customImage) return { src: prefs.customImage.dataUrl, custom: true, blinkable: false }
+  return { src: WHALE_GIRL_SPRITE, custom: false, blinkable: true }
 }
 
 function StarSparkle({ className }: { className: string }) {
@@ -236,6 +238,8 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, t, onActivate, onRefreshGe
   const [reactAnim, setReactAnim] = useState<'pet-a' | 'pet-b' | 'pat-a' | 'pat-b' | null>(null)
   const [burst, setBurst] = useState<{ readonly tick: number; readonly kind: VisitorInteractionKind } | null>(null)
   const wrapRef = useRef<HTMLDivElement | null>(null)
+  const eyeBoxRef = useRef<HTMLDivElement | null>(null)
+  const blinkRef = useRef<EyeBlinkController | null>(null)
   const geomRef = useRef(geom)
   geomRef.current = geom
   const slotRef = useRef(whale.slot)
@@ -384,6 +388,41 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, t, onActivate, onRefreshGe
     triggerTapSquish()
   }, [whale.tapTick])
 
+  const sprite = resolveSprite(prefs)
+
+  useEffect(() => {
+    if (!sprite.blinkable) return
+    const ctrl = createEyeBlinkController({
+      onChange(eye) {
+        const el = eyeBoxRef.current
+        if (!el) return
+        if (eye === 'open') el.removeAttribute('data-eye')
+        else el.setAttribute('data-eye', eye)
+      },
+    })
+    blinkRef.current = ctrl
+    const onVisibility = () => ctrl.refreshVisibility()
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility)
+      ctrl.dispose()
+      if (blinkRef.current === ctrl) blinkRef.current = null
+    }
+  }, [sprite.blinkable])
+
+  useEffect(() => {
+    const ctrl = blinkRef.current
+    if (!ctrl) return
+    if (whale.phase === 'floating' || whale.phase === 'active') {
+      ctrl.setIdle(true)
+    } else if (whale.phase === 'feedback-ok' || whale.phase === 'feedback-petted') {
+      ctrl.setIdle(false)
+      ctrl.maybeHappy('exit')
+    } else {
+      ctrl.setIdle(false)
+    }
+  }, [sprite.blinkable, whale.phase])
+
   const interactionTick = whale.kind === 'visitor' ? whale.interactionTick : 0
   const lastInteraction = whale.kind === 'visitor' ? whale.lastInteraction : null
   useEffect(() => {
@@ -391,6 +430,7 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, t, onActivate, onRefreshGe
     const variant = interactionTick % 2 === 1 ? 'a' : 'b'
     setReactAnim(`${lastInteraction}-${variant}`)
     setBurst({ tick: interactionTick, kind: lastInteraction })
+    blinkRef.current?.maybeHappy('brief')
     const animTimer = setTimeout(() => setReactAnim(null), lastInteraction === 'pat' ? 430 : 390)
     const burstTimer = setTimeout(() => setBurst(cur => (cur?.tick === interactionTick ? null : cur)), 720)
     return () => { clearTimeout(animTimer); clearTimeout(burstTimer) }
@@ -478,7 +518,6 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, t, onActivate, onRefreshGe
     if (res.facingChanged) setSwimFacing(active.state.facing)
   }
 
-  const sprite = resolveSprite(prefs)
   const facing = swimFacing ?? whale.slot.facing
   const isVisitor = whale.kind === 'visitor'
   const visitorInteracted = isVisitor && (whale.petCount + whale.patCount) > 0
@@ -699,7 +738,16 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, t, onActivate, onRefreshGe
           <div className="dwp-body">
             <div className="dwp-tap-layer" data-tapping={tapping || undefined} data-react={reactAnim ?? undefined}>
               <div className="dwp-flip">
-                <img className={sprite.custom ? 'dwp-sprite dwp-sprite-custom' : 'dwp-sprite'} src={sprite.src} alt="" draggable={false} />
+                {sprite.blinkable ? (
+                  <div ref={eyeBoxRef} className="dwp-sprite-box">
+                    <img className="dwp-sprite" src={sprite.src} alt="" draggable={false} />
+                    {EYE_PATCH_ENTRIES.map(([frame, src]) => (
+                      <img key={frame} className="dwp-eye-patch" data-eye-frame={frame} src={src} alt="" draggable={false} aria-hidden="true" />
+                    ))}
+                  </div>
+                ) : (
+                  <img className={sprite.custom ? 'dwp-sprite dwp-sprite-custom' : 'dwp-sprite'} src={sprite.src} alt="" draggable={false} />
+                )}
               </div>
               {whale.kind === 'visitor'
                 ? <VisitorInteractionOverlay whale={whale} facing={facing} burst={burst} />
