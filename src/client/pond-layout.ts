@@ -73,53 +73,26 @@ function isHiddenBox(el: Element): boolean {
   return !!cs && (cs.visibility === 'hidden' || cs.display === 'none' || cs.opacity === '0')
 }
 
-/** Walk past `display: contents` wrappers (0x0 rect) to find real rendered boxes. */
-function visibleBoxesOf(el: Element | null): Element[] {
-  if (!el || isHiddenBox(el)) return []
-  const own = el.getBoundingClientRect()
-  if (own.width > 1 && own.height > 1) return [el]
-  const boxes: Element[] = []
-  const walk = (parent: Element, depth: number) => {
-    for (const child of Array.from(parent.children)) {
-      if (isHiddenBox(child)) continue
-      const r = child.getBoundingClientRect()
-      if (r.width > 1 && r.height > 1) boxes.push(child)
-      else if (depth < 8) walk(child, depth + 1)
-    }
-  }
-  walk(el, 0)
-  return boxes
-}
+const ZERO_ALPHA = /(?:^(?:rgba|hsla)\([^,]+,[^,]+,[^,]+,|\/)\s*0(?:\.0+)?%?\s*\)$/i
+const BORDER_SIDES = ['Top', 'Right', 'Bottom', 'Left'] as const
 
-function isTransparentColor(color: string | undefined): boolean {
-  if (!color) return true
-  const c = color.trim().toLowerCase()
-  if (c === 'transparent' || c === 'rgba(0, 0, 0, 0)') return true
-  const alpha = /[,/]\s*([\d.]+%?)\s*\)$/.exec(c)
-  return !!alpha && Number.parseFloat(alpha[1]) === 0
-}
+const isTransparentColor = (color: string | undefined): boolean =>
+  !color || color.trim().toLowerCase() === 'transparent' || ZERO_ALPHA.test(color.trim())
 
 function hasPaintedSurface(el: Element): boolean {
   const cs = el.ownerDocument?.defaultView?.getComputedStyle?.(el)
   if (!cs) return false
-  if (!isTransparentColor(cs.backgroundColor)) return true
-  if (cs.backgroundImage && cs.backgroundImage !== 'none') return true
-  if (cs.boxShadow && cs.boxShadow !== 'none') return true
-  const sides = [
-    [cs.borderTopWidth, cs.borderTopStyle],
-    [cs.borderRightWidth, cs.borderRightStyle],
-    [cs.borderBottomWidth, cs.borderBottomStyle],
-    [cs.borderLeftWidth, cs.borderLeftStyle],
-  ] as const
-  return sides.some(([w, s]) => !!w && Number.parseFloat(w) > 0 && !!s && s !== 'none' && s !== 'hidden')
+  if (!isTransparentColor(cs.backgroundColor) || (cs.backgroundImage && cs.backgroundImage !== 'none') || (cs.boxShadow && cs.boxShadow !== 'none')) {
+    return true
+  }
+  return BORDER_SIDES.some(side => {
+    const style = cs[`border${side}Style`]
+    return !!style && style !== 'none' && style !== 'hidden' && Number.parseFloat(cs[`border${side}Width`] || '0') > 0
+  })
 }
 
-function hasDirectText(el: Element): boolean {
-  for (const node of Array.from(el.childNodes)) {
-    if (node.nodeType === 3 && (node.textContent?.trim().length ?? 0) > 0) return true
-  }
-  return false
-}
+const hasDirectText = (el: Element): boolean =>
+  Array.from(el.childNodes).some(n => n.nodeType === 3 && (n.textContent?.trim().length ?? 0) > 0)
 
 function unionRect(boxes: readonly Element[]): Box | null {
   if (boxes.length === 0) return null
@@ -135,40 +108,31 @@ function unionRect(boxes: readonly Element[]): Box | null {
 }
 
 /**
- * Resolve the actual visible cards inside `conversation.composer`.
- * In active conversations DSH's `.composerStack`, `InputBar` `.root`, and takeover `.root`/`.frame`
- * are full-width transparent flex containers centering narrower cards (`[data-composer-card]`,
- * dock panels, or takeover `.card`). Unwrapping transparent wrappers whose visible children span a
- * narrower horizontal footprint keeps open side wings usable beside the bottom-docked composer.
+ * Walk past `display: contents` wrappers (0x0 rect) to find real rendered boxes.
+ * When `unwrapTransparent` is true, also unwrap transparent centering wrappers (e.g. active-phase
+ * `.composerStack`, `InputBar` `.root`, takeover frames) whose visible children span a narrower width.
  */
-function visibleComposerBoxes(el: Element | null, depth = 0): Element[] {
+function visibleBoxesOf(el: Element | null, unwrapTransparent = false, depth = 0): Element[] {
   if (!el || isHiddenBox(el)) return []
   const own = el.getBoundingClientRect()
   if (own.width <= 1 || own.height <= 1) {
-    if (depth >= 10) return []
-    const boxes: Element[] = []
-    for (const child of Array.from(el.children)) boxes.push(...visibleComposerBoxes(child, depth + 1))
-    return boxes
+    return depth >= 8 ? [] : Array.from(el.children).flatMap(c => visibleBoxesOf(c, unwrapTransparent, depth + 1))
   }
   if (
-    depth >= 10
-    || el.hasAttribute('data-composer-card')
-    || el.hasAttribute('data-composer-dock')
-    || el.children.length === 0
-    || hasDirectText(el)
-    || hasPaintedSurface(el)
+    !unwrapTransparent || depth >= 8
+    || el.hasAttribute('data-composer-card') || el.hasAttribute('data-composer-dock')
+    || el.children.length === 0 || hasDirectText(el) || hasPaintedSurface(el)
   ) {
     return [el]
   }
-  const childBoxes: Element[] = []
-  for (const child of Array.from(el.children)) childBoxes.push(...visibleComposerBoxes(child, depth + 1))
-  const childUnion = unionRect(childBoxes)
-  if (childUnion && (childUnion.right - childUnion.left) < own.width - 16) return childBoxes
-  return [el]
+  const children = Array.from(el.children).flatMap(c => visibleBoxesOf(c, true, depth + 1))
+  const box = unionRect(children)
+  return box && box.right - box.left < own.width - 16 ? children : [el]
 }
 
 /** Measure an element even when DSH wraps it in nested `display: contents` anchors (0x0 rect). */
-const measureElementBox = (el: Element | null): Box | null => unionRect(visibleBoxesOf(el))
+const measureElementBox = (el: Element | null, unwrapTransparent = false): Box | null =>
+  unionRect(visibleBoxesOf(el, unwrapTransparent))
 
 const measureSlotBox = (doc: Document, selector: string): Box | null => measureElementBox(doc.querySelector(selector))
 
@@ -193,9 +157,9 @@ export function collectObservableLayoutBoxes(doc: Document): Element[] {
   const targets = new Set<Element>()
   if (doc.documentElement) targets.add(doc.documentElement)
 
-  const addElement = (el: Element | null, preferParent = false) => {
+  const addElement = (el: Element | null, preferParent = false, unwrapTransparent = false) => {
     if (!el) return
-    const boxes = visibleBoxesOf(el)
+    const boxes = visibleBoxesOf(el, unwrapTransparent)
     if (preferParent && boxes[0] !== el && el.parentElement) {
       const pr = el.parentElement.getBoundingClientRect()
       if (pr.width > 1 && pr.height > 1) targets.add(el.parentElement)
@@ -210,7 +174,7 @@ export function collectObservableLayoutBoxes(doc: Document): Element[] {
   addElement(findMainConversationElement(doc, '[data-chat-flow]'))
   const seat = findMainConversationElement(doc, '[data-composer-seat]')
   if (seat) targets.add(seat)
-  for (const box of visibleComposerBoxes(findMainComposerSlot(doc))) targets.add(box)
+  addElement(findMainComposerSlot(doc), false, true)
   return [...targets]
 }
 
@@ -274,7 +238,7 @@ export function measurePondGeometry(doc: Document | null = typeof document === '
       measuredFlow = flow
     }
 
-    const comp = unionRect(visibleComposerBoxes(findMainComposerSlot(doc)))
+    const comp = measureElementBox(findMainComposerSlot(doc), true)
     if (comp && comp.bottom - comp.top > 16) {
       const compBox: Box = {
         left: Math.round(comp.left) - 20,

@@ -1046,6 +1046,13 @@ test('active full-width composer wrappers unwrap to centered card/dock/takeover 
   assert.equal(plugin.isAllowedRestPoint({ x: 1355, y: 745 }, takeover, [], 'margin'), true)
   assert.equal(plugin.isAllowedRestPoint({ x: 856, y: 700 }, takeover, [], 'free'), false)
 
+  // Opaque full-width banner (even with a 0 blue channel like rgb(255, 255, 0)) is treated as painted and NOT unwrapped
+  takeoverRoot.style.backgroundColor = 'rgb(255, 255, 0)'
+  const paintedFull = plugin.measurePondGeometry(dom.window.document)
+  assert.equal(paintedFull.safeBottom, 560 - 20 - plugin.WHALE_HALF_H)
+  assert.equal(paintedFull.obstacle, undefined)
+  takeoverRoot.style.backgroundColor = 'rgba(0, 0, 0, 0)'
+
   // Narrow main column where side wings truly cannot fit a whale retreats safeBottom above the composer
   dom.window.document.getElementById('fallback')!.style.display = 'contents'
   takeoverRoot.style.display = 'none'
