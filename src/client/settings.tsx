@@ -243,6 +243,7 @@ export function WhaleSettings({ t, bridge, store, sound, visitorSignal }: PropsL
               }}
               options={[
                 { value: 'off', label: t('casualVisitOff') },
+                { value: 'quick', label: t('casualVisitQuick') },
                 { value: 'short', label: t('casualVisitShort') },
                 { value: 'medium', label: t('casualVisitMedium') },
                 { value: 'long', label: t('casualVisitLong') },

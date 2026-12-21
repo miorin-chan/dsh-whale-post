@@ -29,10 +29,10 @@ Open the **Whale post** detail page in **Plugins** to customize:
   with an inline **Test** button).
 - **Other sessions only** and **Keep sidebar quiet**: optionally skip the active conversation
   and suppress auto-expanding a collapsed Activity hub sidebar while Whale post is active.
-- **Occasional visits** (off by default): pick `Off`, `5–12m`, `12–30m`, or `30–60m` to surface at random
-  (with an inline **Say hi** button to summon one anytime); click to pet, double-click to pat (distinct reactions),
-  and right-click to dive—if interacted with first, it dives away visibly happier;
-  hovering still for ~2 seconds shows a minimal one-line hint.
+- **Occasional visits** (off by default): pick `Off`, `5–30s`, `5–12m`, `12–30m`,
+  or `30–60m` to surface at random (with an inline **Say hi** button to summon one anytime); click to pet,
+  double-click to pat (distinct reactions), and right-click to dive—if interacted with first,
+  it dives away visibly happier; hovering still for ~2 seconds shows a minimal one-line hint.
 
 Drag any whale (> 6 px) to nudge it across the surface.
 Right-click a pending request whale or click its hover close dot to let it dive for now without rejecting

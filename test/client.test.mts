@@ -216,17 +216,19 @@ test('preferences persist, sync across tabs, handle storage failure, and validat
   assert.equal(store.set('soundEnabled', false), true)
   assert.equal(storage.getItem(plugin.PREF_KEYS.skin), 'sticker-whale')
   assert.equal(store.getSnapshot().casualVisit, 'off')
+  assert.equal(store.set('casualVisit', 'quick'), true)
+  assert.equal(storage.getItem(plugin.PREF_KEYS.casualVisit), 'quick')
   assert.equal(store.set('casualVisit', 'short'), true)
   assert.equal(storage.getItem(plugin.PREF_KEYS.casualVisit), 'short')
 
   // Simulate cross-tab update & invalid cadence fallback
   storage.setItem(plugin.PREF_KEYS.zone, 'free')
   storage.setItem(plugin.PREF_KEYS.maxVisible, '1')
-  storage.setItem(plugin.PREF_KEYS.casualVisit, 'long')
+  storage.setItem(plugin.PREF_KEYS.casualVisit, 'quick')
   for (const l of listeners) l({ key: plugin.PREF_KEYS.zone } as StorageEvent)
   assert.equal(store.getSnapshot().zone, 'free')
   assert.equal(store.getSnapshot().maxVisible, 1)
-  assert.equal(store.getSnapshot().casualVisit, 'long')
+  assert.equal(store.getSnapshot().casualVisit, 'quick')
   storage.setItem(plugin.PREF_KEYS.casualVisit, 'invalid-range')
   for (const l of listeners) l({ key: plugin.PREF_KEYS.casualVisit } as StorageEvent)
   assert.equal(store.getSnapshot().casualVisit, 'off')
@@ -1048,7 +1050,22 @@ test('casual visitor lifecycle schedules random visits, enforces click guard, di
   test.mock.timers.tick(700)
   assert.equal(life.getSnapshot().whales.length, 0)
 
-  // After diving, the next timer starts; changing cadence to 'short' (5-12m) reschedules promptly (random=0 -> 5m)
+  // After diving, the next timer starts; changing cadence to 'quick' (5-30s) reschedules promptly (random=0.5 -> 17.5s)
+  nextRand = 0.5
+  const quickPrefs = { ...mediumPrefs, casualVisit: 'quick' as const }
+  life.sync({ feed: makeFeed([]), prefs: quickPrefs, geom: WIDE_GEOM, currentSessionId: undefined, surfaceReady: true })
+  test.mock.timers.tick(17_500 - 10)
+  assert.equal(life.getSnapshot().whales.length, 0)
+  test.mock.timers.tick(20)
+  visitor = life.getSnapshot().whales.find(w => w.kind === 'visitor')
+  assert.ok(visitor)
+  test.mock.timers.tick(400)
+  life.dismissVisitor(visitor.key)
+  test.mock.timers.tick(150)
+  test.mock.timers.tick(700)
+  assert.equal(life.getSnapshot().whales.length, 0)
+
+  // Changing cadence to 'short' (5-12m) reschedules promptly (random=0 -> 5m)
   nextRand = 0
   const shortPrefs = { ...mediumPrefs, casualVisit: 'short' as const }
   life.sync({ feed: makeFeed([]), prefs: shortPrefs, geom: WIDE_GEOM, currentSessionId: undefined, surfaceReady: true })
@@ -1291,9 +1308,10 @@ test('casual visitor works in React UI (even without Activity Hub): one-shot sum
   await tick(700)
   assert.equal(Boolean(getVisitor()), false)
 
-  // 3) Switch cadence to short (5-12m) -> random timer surfaces a visitor within 12m; keyboard pets & Escape dives happily
+  // 3) Switch cadence to quick (5-30s) -> random timer surfaces a visitor within 30s; keyboard pets & Escape dives happily
   await selectCadence(1)
-  await tick(12 * 60_000 + 50)
+  assert.equal(container.querySelector('[data-dsh-whale-casual-visit] [role="tablist"]')?.getAttribute('data-value'), 'quick')
+  await tick(30_000 + 50)
   await tick(400)
   assert.ok(getVisitor())
   await act(async () => { getVisitorBtn()!.click() })
@@ -1312,7 +1330,7 @@ test('casual visitor coexists with Activity Hub request whales and cleans up cle
   await render(null)
   await connect()
   await act(async () => {
-    container.querySelectorAll<HTMLButtonElement>('[data-dsh-whale-casual-visit] [role="tab"]')[1]!.click()
+    container.querySelectorAll<HTMLButtonElement>('[data-dsh-whale-casual-visit] [role="tab"]')[2]!.click()
   })
   await tick(12 * 60_000 + 50)
   await tick(400)

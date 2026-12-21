@@ -3,11 +3,12 @@
 export type WhaleSkin = 'sticker-whale' | 'whale-girl' | 'custom'
 export type WaterZone = 'margin' | 'free' | 'dock'
 export type MaxVisibleCount = 1 | 2 | 4 | 6 | 8 | 'unlimited'
-export type CasualVisitCadence = 'off' | 'short' | 'medium' | 'long'
+export type CasualVisitCadence = 'off' | 'quick' | 'short' | 'medium' | 'long'
 export type ActiveCasualVisitCadence = Exclude<CasualVisitCadence, 'off'>
 export interface CustomImageAsset { readonly dataUrl: string; readonly name: string }
 
 export const CASUAL_VISIT_RANGES_MS: Record<ActiveCasualVisitCadence, readonly [number, number]> = {
+  quick: [5_000, 30_000],
   short: [5 * 60_000, 12 * 60_000],
   medium: [12 * 60_000, 30 * 60_000],
   long: [30 * 60_000, 60 * 60_000],
@@ -163,7 +164,7 @@ function readAll(storage: Storage | null): WhalePreferences {
     soundEnabled: bool(PREF_KEYS.soundEnabled, DEFAULT_PREFERENCES.soundEnabled),
     onlyOtherSessions: bool(PREF_KEYS.onlyOtherSessions, DEFAULT_PREFERENCES.onlyOtherSessions),
     suppressAutoExpand: bool(PREF_KEYS.suppressAutoExpand, DEFAULT_PREFERENCES.suppressAutoExpand),
-    casualVisit: casualVisitRaw === 'short' || casualVisitRaw === 'medium' || casualVisitRaw === 'long' || casualVisitRaw === 'off'
+    casualVisit: casualVisitRaw === 'quick' || casualVisitRaw === 'short' || casualVisitRaw === 'medium' || casualVisitRaw === 'long' || casualVisitRaw === 'off'
       ? casualVisitRaw
       : DEFAULT_PREFERENCES.casualVisit,
   }

@@ -28,8 +28,8 @@
   导入本机图片时校验白名单 MIME、文件大小与 SVG 安全规则（拒绝脚本与事件属性），保留动图 GIF 原帧，
   按需缩放静态大图，不上传网络。
 - **偶尔冒头**：默认 `off`；
-  开启后在 `createWhaleLifecycle` 内维护单只透气小鲸鱼（`kind: 'visitor'`）与随机计时器（`short` 5–12 分钟、
-  `medium` 12–30 分钟、`long` 30–60 分钟），不渲染待处理请求气泡或关闭按钮，
+  开启后在 `createWhaleLifecycle` 内维护单只透气小鲸鱼（`kind: 'visitor'`）与随机计时器（`quick` 5–30 秒、
+  `short` 5–12 分钟、`medium` 12–30 分钟、`long` 30–60 分钟），不渲染待处理请求气泡或关闭按钮，
   通常不占用待处理 `maxVisible` 名额或浮标计数（当 `maxVisible` 设为 `1` 时与待处理请求互斥让位），
   不转发 `hub.activate`；仅在对话页可见且标签非隐藏时冒头，潜下去后再开始下一轮计时。
   单击触发 `petWhale`（摸摸）、双击触发 `patWhale`（拍拍）、右键触发 `dismissVisitor`（潜下去）；
