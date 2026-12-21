@@ -36,7 +36,7 @@ Open the **Whale post** detail page in **Plugins** to customize:
   while keeping peek bubbles and controls crisp.
 - **Other sessions only** and **Keep sidebar quiet**: optionally skip the active conversation
   and suppress auto-expanding a collapsed Activity hub sidebar while Whale post is active.
-- **Occasional visits** (off by default): pick `5–30s`, `5–12m`, `12–30m`, `30–60m`,
+- **Occasional visits** (off by default): pick `5–30s`, `5–12m`, `12–30m`,
   or `Off` to surface at random (with an inline **Say hi** button to summon one anytime);
   click to pet, double-click to pat (distinct reactions), and right-click to dive—if interacted with first,
   it dives away visibly happier; hovering still for ~2 seconds shows a minimal one-line hint.

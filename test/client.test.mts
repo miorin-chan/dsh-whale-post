@@ -243,7 +243,7 @@ test('preferences persist, sync across tabs, handle storage failure, and validat
   assert.equal(store.getSnapshot().sizeJitter, false)
   assert.equal(store.getSnapshot().casualVisit, 'quick')
   assert.equal(store.getSnapshot().singleVisitor, true)
-  storage.setItem(plugin.PREF_KEYS.casualVisit, 'invalid-range')
+  storage.setItem(plugin.PREF_KEYS.casualVisit, 'long')
   for (const l of listeners) l({ key: plugin.PREF_KEYS.casualVisit } as StorageEvent)
   assert.equal(store.getSnapshot().casualVisit, 'off')
 
@@ -1221,6 +1221,7 @@ test('casual visitor works in React UI (even without Activity Hub): one-shot sum
   window.dispatchEvent(new window.Event('pointerdown'))
   assert.equal(container.querySelector('[data-dsh-whale-casual-visit] [role="tablist"]')?.getAttribute('data-value'), 'off')
   const cadenceTabs = [...container.querySelectorAll<HTMLButtonElement>('[data-dsh-whale-casual-visit] [role="tab"]')]
+  assert.equal(cadenceTabs.length, 4)
   assert.ok(cadenceTabs[cadenceTabs.length - 1]!.id.endsWith('-off'), 'Off tab sits on the far right')
   const summonBtn = container.querySelector<HTMLButtonElement>('[data-dsh-whale-summon]')!
   assert.equal(summonBtn.getAttribute('aria-pressed'), 'false')
@@ -1373,7 +1374,7 @@ test('casual visitor coexists with Activity Hub request whales and cleans up cle
   await tick(400)
   assert.ok(container.querySelector('[data-whale-kind="visitor"]'))
   await act(async () => {
-    container.querySelectorAll<HTMLButtonElement>('[data-dsh-whale-casual-visit] [role="tab"]')[4]!.click()
+    container.querySelectorAll<HTMLButtonElement>('[data-dsh-whale-casual-visit] [role="tab"]')[3]!.click()
   })
   assert.equal(container.querySelector('[data-whale-kind="visitor"]')?.getAttribute('data-phase'), 'feedback-external')
   await tick(150)
@@ -1386,7 +1387,7 @@ test('singleVisitor toggle spawns continuous visitors up to cap (including 16 fo
   const life = plugin.createWhaleLifecycle({
     now: () => Date.now(),
     random: () => 0,
-    timings: { casualVisitRangesMs: { quick: [1000, 1000], short: [1000, 1000], medium: [1000, 1000], long: [1000, 1000] } },
+    timings: { casualVisitRangesMs: { quick: [1000, 1000], short: [1000, 1000], medium: [1000, 1000] } },
   })
   test.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 })
 

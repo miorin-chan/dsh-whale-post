@@ -36,7 +36,7 @@
   按需缩放静态大图，不上传网络。
 - **偶尔冒头与唯一自由冒头鲸鱼**：默认 `casualVisit = 'off'`、`singleVisitor = true`；
   开启后在 `createWhaleLifecycle` 内维护自由冒头小鲸鱼（`kind: 'visitor'`）与随机计时器（`quick` 5–30 秒、
-  `short` 5–12 分钟、`medium` 12–30 分钟、`long` 30–60 分钟），不渲染待处理请求气泡或关闭按钮，不转发 `hub.activate`。
+  `short` 5–12 分钟、`medium` 12–30 分钟），不渲染待处理请求气泡或关闭按钮，不转发 `hub.activate`。
   `singleVisitor = true` 时仅保留单只（`VISITOR_WHALE_KEY`），
   通常不占用待处理 `maxVisible` 名额或浮标计数（仅 `maxVisible = 1` 时与待处理请求互斥让位），
   潜下去后再开始下一轮计时；`singleVisitor = false` 时每次冒头分配独立键并持续计时冒出，
