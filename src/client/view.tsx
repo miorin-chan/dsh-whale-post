@@ -269,11 +269,8 @@ const WHALE_POPUPS: {
   },
 }
 
-function renderWhalePopup(args: WhalePopupArgs): ReactNode {
-  if (args.whale.kind === 'request') return WHALE_POPUPS.request(args as WhalePopupArgs<RequestWhaleEntity>)
-  if (args.whale.kind === 'phrases') return WHALE_POPUPS.phrases(args as WhalePopupArgs<Extract<WhaleEntity, { readonly kind: 'phrases' }>>)
-  return WHALE_POPUPS.visitor(args as WhalePopupArgs<Extract<WhaleEntity, { readonly kind: 'visitor' }>>)
-}
+const renderWhalePopup = (args: WhalePopupArgs): ReactNode =>
+  WHALE_POPUPS[args.whale.kind](args as never)
 
 function WhaleAvatar({ whale, prefs, geom, lifecycle, phrasesService, t, onActivate, onRefreshGeom, registerButton }: {
   readonly whale: WhaleEntity
@@ -950,7 +947,7 @@ export function PondOverlay({ ctx, bridge, phrasesBridge, prefsStore, sound, vis
       return st.handoffEnabled && st.phrases.length > 0
     }
 
-    const sync = () => {
+    const sync = (forceReady = false) => {
       queued = false
       if (!active || bridge.connection.getSnapshot().hub !== hub) return
       const prefs = prefsStore.getSnapshot()
@@ -958,7 +955,7 @@ export function PondOverlay({ ctx, bridge, phrasesBridge, prefsStore, sound, vis
       // A session switch and its pending requests can arrive in either order in one turn.
       currentSessionId = readFilterSession()
       mainSessionId = readMainSession()
-      const surfaceReady = visible && !(typeof document !== 'undefined' && document.hidden)
+      const surfaceReady = (forceReady || visible) && !(typeof document !== 'undefined' && document.hidden)
       lifecycle.sync({
         feed: hub?.feed.getSnapshot() ?? null,
         prefs,
@@ -972,7 +969,7 @@ export function PondOverlay({ ctx, bridge, phrasesBridge, prefsStore, sound, vis
     const schedule = () => {
       if (!active || queued) return
       queued = true
-      queueMicrotask(sync)
+      queueMicrotask(() => sync())
     }
     requestSync.current = schedule
     const updateGeom = () => { layoutDirty = true; schedule() }
@@ -1029,20 +1026,9 @@ export function PondOverlay({ ctx, bridge, phrasesBridge, prefsStore, sound, vis
     const stopSummon = visitorSignal.subscribe(schedule)
     const stopPhrasesState = phrasesService?.state.subscribe(schedule)
     const stopPhrasesSummon = phrasesBridge?.onSummon(() => {
-      if (!active || !inConversation || (typeof document !== 'undefined' && document.hidden)) return
-      if (!readPhrasesEnabled()) return
-      const prefs = prefsStore.getSnapshot()
-      const nextGeom = applyLayout()
-      currentSessionId = readFilterSession()
-      mainSessionId = readMainSession()
-      lifecycle.sync({
-        feed: hub?.feed.getSnapshot() ?? null,
-        prefs,
-        geom: nextGeom,
-        currentSessionId,
-        surfaceReady: true,
-        phrasesEnabled: true,
-      })
+      if (!active || !inConversation || (typeof document !== 'undefined' && document.hidden) || !readPhrasesEnabled()) return
+      layoutDirty = true
+      sync(true)
       const card = phrasesService?.composer.getSnapshot().cardElement
       let hint: Point | undefined
       if (card && card.isConnected) {

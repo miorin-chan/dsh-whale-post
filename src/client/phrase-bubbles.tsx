@@ -15,59 +15,37 @@ const ARCH_Y: Record<number, readonly number[]> = {
   4: [3, -6, -10, -3],
 }
 
-export function PhraseThoughtBubbles({ service, open, suppressed, below, style, onApplied, t }: {
+interface PhraseBubbleProps {
   readonly service: CompatibleQuickPhrases
-  readonly open: boolean
-  readonly suppressed: boolean
   readonly below: boolean
   readonly style: CSSProperties
   readonly onApplied: () => void
   readonly t: PropsLocale<typeof NS>['t']
-}) {
+}
+
+function PhraseBubbleList({ service, below, style, onApplied, t }: PhraseBubbleProps) {
   const phraseState = useSyncExternalStore(service.state.subscribe, service.state.getSnapshot)
   const composer = useSyncExternalStore(service.composer.subscribe, service.composer.getSnapshot)
-  const [latched, setLatched] = useState(open && !suppressed)
   const [popping, setPopping] = useState<ReadonlySet<string>>(() => new Set())
-  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const popTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>())
 
-  useEffect(() => {
-    if (closeTimerRef.current !== null) {
-      clearTimeout(closeTimerRef.current)
-      closeTimerRef.current = null
-    }
-    if (suppressed) {
-      setLatched(false)
-      return
-    }
-    if (open) {
-      setLatched(true)
-      return
-    }
-    closeTimerRef.current = setTimeout(() => {
-      closeTimerRef.current = null
-      setLatched(false)
-    }, LEAVE_GRACE_MS)
-  }, [open, suppressed])
-
   useEffect(() => () => {
-    if (closeTimerRef.current !== null) clearTimeout(closeTimerRef.current)
     for (const timer of popTimersRef.current.values()) clearTimeout(timer)
     popTimersRef.current.clear()
   }, [])
 
-  if (!latched || suppressed || !phraseState.handoffEnabled || composer.menuOpen) return null
+  if (!phraseState.handoffEnabled || composer.menuOpen) return null
 
   const applied = new Set(composer.appliedIds)
-  const topPhrases = phraseState.phrases.slice(0, MAX_SHORE_BUBBLES)
-  const visibleBubbles = topPhrases.filter(phrase => !applied.has(phrase.id) || popping.has(phrase.id))
+  const visibleBubbles = phraseState.phrases
+    .slice(0, MAX_SHORE_BUBBLES)
+    .filter(phrase => !applied.has(phrase.id) || popping.has(phrase.id))
   if (visibleBubbles.length === 0) return null
 
   const archOffsets = ARCH_Y[visibleBubbles.length] ?? ARCH_Y[4]
 
   const onBubbleClick = (phraseId: string) => {
-    if (popping.has(phraseId)) return
-    if (service.applyPhrase(phraseId) !== 'added') return
+    if (popping.has(phraseId) || service.applyPhrase(phraseId) !== 'added') return
     onApplied()
     setPopping(prev => new Set([...prev, phraseId]))
     const prevTimer = popTimersRef.current.get(phraseId)
@@ -137,4 +115,19 @@ export function PhraseThoughtBubbles({ service, open, suppressed, below, style, 
       </span>
     </div>
   )
+}
+
+export function PhraseThoughtBubbles({ open, suppressed, ...rest }: PhraseBubbleProps & {
+  readonly open: boolean
+  readonly suppressed: boolean
+}) {
+  const [latched, setLatched] = useState(open && !suppressed)
+
+  useEffect(() => {
+    if (suppressed || open) { setLatched(!suppressed); return }
+    const timer = setTimeout(() => setLatched(false), LEAVE_GRACE_MS)
+    return () => clearTimeout(timer)
+  }, [open, suppressed])
+
+  return latched && !suppressed ? <PhraseBubbleList {...rest} /> : null
 }

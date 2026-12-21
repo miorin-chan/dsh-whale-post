@@ -596,6 +596,13 @@ export function createWhaleLifecycle(options: {
     publish()
   }
 
+  const exitPlayful = (w: LivePlayfulWhale) => {
+    const happy = (w.petCount + w.patCount) > 0
+    w.pettedOnExit = happy
+    beginExit(w, happy ? 'feedback-petted' : 'feedback-external', true)
+    publish()
+  }
+
   const isFixed = (w: LiveWhale, override: boolean) => w.phase === 'active' || isExiting(w.phase) || (override && w.pinnedByUser)
 
   return {
@@ -746,10 +753,7 @@ export function createWhaleLifecycle(options: {
     dismissVisitor(key) {
       const w = whales.get(key)
       if (disposed || !w || w.kind === 'request' || isExiting(w.phase)) return
-      const happy = (w.petCount + w.patCount) > 0
-      w.pettedOnExit = happy
-      beginExit(w, happy ? 'feedback-petted' : 'feedback-external', true)
-      publish()
+      exitPlayful(w)
     },
     summonVisitor() {
       if (disposed) return
@@ -781,13 +785,7 @@ export function createWhaleLifecycle(options: {
     dismissWhale(key) {
       const w = whales.get(key)
       if (disposed || !w || isExiting(w.phase)) return
-      if (w.kind !== 'request') {
-        const happy = (w.petCount + w.patCount) > 0
-        w.pettedOnExit = happy
-        beginExit(w, happy ? 'feedback-petted' : 'feedback-external', true)
-        publish()
-        return
-      }
+      if (w.kind !== 'request') { exitPlayful(w); return }
       dismissed.add(key)
       dismissedCount = dismissed.size
       startDive(w, false, true)
