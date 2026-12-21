@@ -566,7 +566,7 @@ export function allocateWhaleSlot({ key, zone, geom, occupied, pointer, recent =
   return toSlot(chosen.x, chosen.y, geom)
 }
 
-export const UNLIMITED_MAX_VISIBLE = 127
+export const UNLIMITED_MAX_VISIBLE = 16
 
 export const effectiveMaxVisible = (requested: MaxVisibleCount, g: PondGeometry): number =>
   requested === 'unlimited' ? UNLIMITED_MAX_VISIBLE : (g.narrow ? Math.min(2, requested) : requested)

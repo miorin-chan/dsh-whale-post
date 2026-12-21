@@ -332,9 +332,9 @@ test('layout respects pointer guard, inward facing, narrow cap, and resize clamp
   assert.equal(plugin.effectiveMaxVisible(1, NARROW_GEOM), 1)
   assert.equal(plugin.effectiveMaxVisible(8, WIDE_GEOM), 8)
   assert.equal(plugin.effectiveMaxVisible(8, NARROW_GEOM), 2)
-  assert.equal(plugin.UNLIMITED_MAX_VISIBLE, 127)
-  assert.equal(plugin.effectiveMaxVisible('unlimited', WIDE_GEOM), 127)
-  assert.equal(plugin.effectiveMaxVisible('unlimited', NARROW_GEOM), 127)
+  assert.equal(plugin.UNLIMITED_MAX_VISIBLE, 16)
+  assert.equal(plugin.effectiveMaxVisible('unlimited', WIDE_GEOM), 16)
+  assert.equal(plugin.effectiveMaxVisible('unlimited', NARROW_GEOM), 16)
 
   // Expanding past fixed margin slots uses spaced grid fallback cleanly for 8 / unlimited whales
   const crowd: { x: number; y: number }[] = []
@@ -1379,8 +1379,8 @@ test('casual visitor coexists with Activity Hub request whales and cleans up cle
   assert.equal(Boolean(container.querySelector('[data-whale-kind="visitor"]')), false)
 })
 
-test('singleVisitor toggle spawns continuous visitors up to cap (including 127 for unlimited), yields to requests, trims on re-enable, and renders settings row + ∞ tooltip', async test => {
-  // 1) Pure lifecycle: continuous spawning up to cap, refill on dive, request priority, re-enable trim, and 127 cap
+test('singleVisitor toggle spawns continuous visitors up to cap (including 16 for unlimited), yields to requests, trims on re-enable, and renders settings row + ∞ tooltip', async test => {
+  // 1) Pure lifecycle: continuous spawning up to cap, refill on dive, request priority, re-enable trim, and 16 cap
   const life = plugin.createWhaleLifecycle({
     now: () => Date.now(),
     random: () => 0,
@@ -1461,15 +1461,15 @@ test('singleVisitor toggle spawns continuous visitors up to cap (including 127 f
   test.mock.timers.tick(150)
   test.mock.timers.tick(700)
 
-  // 'unlimited' actually caps at 127 whales
+  // 'unlimited' actually caps at 16 whales
   const unlimitedMulti = { ...plugin.DEFAULT_PREFERENCES, casualVisit: 'quick' as const, singleVisitor: false, maxVisible: 'unlimited' as const }
   life.sync({ feed: makeFeed([]), prefs: unlimitedMulti, geom: WIDE_GEOM, currentSessionId: undefined, surfaceReady: true })
-  for (let i = 0; i < 135; i++) test.mock.timers.tick(1000)
-  assert.equal(life.getSnapshot().whales.filter(w => w.kind === 'visitor').length, 127)
+  for (let i = 0; i < 24; i++) test.mock.timers.tick(1000)
+  assert.equal(life.getSnapshot().whales.filter(w => w.kind === 'visitor').length, 16)
   life.dispose()
   test.mock.timers.reset()
 
-  // 2) React UI: singleVisitor switch sits directly under casualVisit, toggles multi-spawning, and ∞ tab exposes the 127 tooltip
+  // 2) React UI: singleVisitor switch sits directly under casualVisit, toggles multi-spawning, and ∞ tab exposes the 16 tooltip
   const { container, render, tick } = mountPond(test)
   await render(null)
   const rows = [...container.querySelectorAll<HTMLElement>('.knobs-row')]
@@ -1480,7 +1480,7 @@ test('singleVisitor toggle spawns continuous visitors up to cap (including 127 f
   assert.equal(singleSwitch.getAttribute('aria-checked'), 'true', 'singleVisitor defaults to on')
 
   // Verify ∞ tooltip custom property, zh wording, absence of conflicting native title, and scoped CSS rule
-  assert.equal(plugin.LABELS.zh.maxUnlimitedTooltip, '骗你的，只是 127 而已')
+  assert.equal(plugin.LABELS.zh.maxUnlimitedTooltip, '骗你的，只是 16 而已')
   const maxRow = container.querySelector<HTMLElement>('[data-dsh-whale-max]')!
   assert.equal(maxRow.style.getPropertyValue('--dwp-unlimited-tip'), JSON.stringify(plugin.LABELS.en.maxUnlimitedTooltip))
   const unlimitedTab = maxRow.querySelector<HTMLButtonElement>('[role="tab"][id$="-unlimited"]')!

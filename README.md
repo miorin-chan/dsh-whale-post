@@ -27,7 +27,7 @@ Open the **Whale post** detail page in **Plugins** to customize:
   By default, manually dragged whales still obey the active water zone and glide aside when the session panel opens;
   enable the override switch to let dragged whales stay wherever you drop them.
 - **Simultaneous whales**: cap visible whales at `1`, `2`, `4` (default), `6`, `8`,
-  or `∞` (with a playful tooltip revealing its actual cap of `127`; choosing `1` also keeps casual visitors
+  or `∞` (with a playful tooltip revealing its actual cap of `16`; choosing `1` also keeps casual visitors
   from coexisting with pending requests, and numeric caps stay at `2` max on narrow viewports);
   extra requests queue in FIFO order behind a bottom-right buoy.
 - **Waterdrop sound**: synthesized Web Audio cues on breach, tap, dive, and Inbox Zero (on by default,

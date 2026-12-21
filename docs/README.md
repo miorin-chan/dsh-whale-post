@@ -40,7 +40,7 @@
   `singleVisitor = true` 时仅保留单只（`VISITOR_WHALE_KEY`），
   通常不占用待处理 `maxVisible` 名额或浮标计数（仅 `maxVisible = 1` 时与待处理请求互斥让位），
   潜下去后再开始下一轮计时；`singleVisitor = false` 时每次冒头分配独立键并持续计时冒出，
-  直至在场总数触及 `effectiveMaxVisible`（`unlimited` 档位实际封顶 `UNLIMITED_MAX_VISIBLE = 127`，
+  直至在场总数触及 `effectiveMaxVisible`（`unlimited` 档位实际封顶 `UNLIMITED_MAX_VISIBLE = 16`，
   悬停或聚焦该档位通过 DSH 主题 token 提示展示文案），待处理请求优先占用名额，
   重新开启 `singleVisitor` 或缩小上限时多余自由冒头小鲸鱼平静潜返。
   仅在对话页可见且标签非隐藏时冒头；单击触发 `petWhale`（摸摸）、双击触发 `patWhale`（拍拍）、
