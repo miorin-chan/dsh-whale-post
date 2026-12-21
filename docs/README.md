@@ -74,7 +74,10 @@
   于 `WHALE_POPUPS.visitor` 中在启用转交且有附言时为**任意**普通小鲸鱼渲染 `PhraseThoughtBubbles`（与 `.dwp-peek`、
   `.dwp-visitor-tip` 共用 `.dwp-popup` CSS 规则），
   关闭转交或清空附言时在场小鲸鱼留在水面并无缝切回 2 秒 `.dwp-visitor-tip`；
-  仅在悬停或键盘聚焦时订阅输入框状态并吐出最多 4 枚复用协议 `iconPaths` 的圆形图标泡泡，
+  仅在悬停或键盘聚焦时订阅输入框状态并吐出最多 4 枚复用协议 `iconPaths` 的圆形图标泡泡；
+  泡泡角度由纯函数 `phraseFan()`（`phrase-fan.ts`）按数量、落点、缩放与视口计算：
+  先取最小倾角，再翻到水面下方，角落里改用更大半径、更窄张角的外圈；
+  `hoverWedgePath()` 按附言总数生成透明扇形命中区，点破外侧泡泡后指针仍留在悬停范围内；
   点击经 `applyPhrase` 破泡追加并触发轻拍反馈，按 `⌘Z` 撤销草稿后由 `appliedIds` 自然恢复。
 - **水滴音效**：基于标准 Web Audio API 实时合成 8 种轻音色（含摸摸、拍拍与开心潜返），首次用户手势时懒解锁，
   标签不可见或音频受限时静默跳过，停用时关闭 `AudioContext`。

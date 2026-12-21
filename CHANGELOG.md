@@ -17,6 +17,11 @@ All notable changes to `@miorin/dsh-whale-post` are documented in this file.
   `kind: 'phrases'` whale near the corner (sharing full drag, pet, pat, size jitter,
   and right-click dive physics) with a registered hover popup of 1–4 buoyant circular icon bubbles that pop
   into the draft on click and restore cleanly on `⌘Z`.
+- Arranged the phrase bubbles as a crown radiating from the whale's head: the fan leans inward at side edges,
+  mirrors below the waterline near the top, and closes ranks along the arc when a bubble pops.
+- Redrew the water surface with a tapered waterline and two continuous fading ripples, and lightened the sprite shadow.
+- Fixed ripples, drops, and round controls inheriting DSH's superellipse corners, which flattened ripples
+  into racetrack shapes.
 
 ## 0.1.0 - 2026-12-19
 

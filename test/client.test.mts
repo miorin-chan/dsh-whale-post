@@ -2106,6 +2106,60 @@ test('corner summon creates a unified normal visitor, shares cap/singleVisitor, 
   life.dispose()
 })
 
+test('phrase fan radiates from the head, leans inward at side edges, and mirrors below the waterline near the top', () => {
+  const { phraseFan, fanPoint, hoverWedgePath, isMirrored, outwardSide } = plugin
+  const viewport = { width: 1200, height: 800 }
+  const place = (fan: ReturnType<typeof phraseFan>, slot: { x: number; y: number }) => fan.angles.map((angle) => {
+    const p = fanPoint(angle, fan.radius)
+    return { x: slot.x + p.x, y: slot.y + fan.centerY + p.y }
+  })
+
+  // Open water: symmetric crown, evenly stepped, every bubble above the head center
+  const open = { x: 600, y: 400 }
+  assert.deepEqual([1, 2, 3, 4].map(n => phraseFan(n, open, 1, viewport).angles), [[0], [-20, 20], [-40, 0, 40], [-60, -20, 20, 60]])
+  assert.ok(place(phraseFan(4, open, 1, viewport), open).every(p => p.y < open.y - 30))
+
+  // Every reachable whale spot (drag pad 30px) and size keeps all bubbles on screen, apart, and in left-to-right order
+  for (const scale of [0.82, 1, 1.18]) {
+    for (const x of [30, 60, 600, 1140, 1170]) {
+      for (const y of [30, 94, 128, 400, 770]) {
+        for (const n of [1, 2, 3, 4]) {
+          const at = `n=${n} scale=${scale} (${x}, ${y})`
+          const fan = phraseFan(n, { x, y }, scale, viewport)
+          const points = place(fan, { x, y })
+          for (const p of points) {
+            assert.ok(p.x >= 24 && p.x <= viewport.width - 24 && p.y >= 52 && p.y <= viewport.height - 24, `${at} stays in view`)
+          }
+          for (let i = 1; i < points.length; i += 1) {
+            assert.ok(Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y) >= 36, `${at} never overlaps`)
+          }
+        }
+      }
+    }
+  }
+
+  // Side edges lean the whole fan inward by the smallest amount; the top edge mirrors it instead
+  assert.equal(phraseFan(4, { x: 1000, y: 400 }, 1, viewport).axis, 0)
+  assert.ok(phraseFan(4, { x: 1170, y: 400 }, 1, viewport).axis < 0)
+  assert.ok(phraseFan(4, { x: 30, y: 400 }, 1, viewport).axis > 0)
+  const mirrored = phraseFan(4, { x: 600, y: 40 }, 1, viewport)
+  assert.equal(mirrored.axis, 180)
+  assert.equal(isMirrored(mirrored.axis), true)
+  const xs = place(mirrored, { x: 600, y: 40 }).map(p => p.x)
+  assert.deepEqual(xs, [...xs].sort((a, b) => a - b), 'mirrored fan keeps phrase order left to right')
+
+  // A viewport too small for any lean falls back to the upright fan rather than losing bubbles
+  assert.deepEqual(phraseFan(4, { x: 40, y: 40 }, 1, { width: 80, height: 80 }).angles, [-60, -20, 20, 60])
+
+  assert.deepEqual([-60, -20, 0, 20, 60, 160, 180].map(outwardSide), ['left', 'top', 'top', 'top', 'right', 'bottom', 'bottom'])
+
+  // The hover wedge depends on capacity, so it does not shrink under the pointer when a bubble pops
+  assert.equal(
+    hoverWedgePath(phraseFan(2, open, 1, viewport), 4),
+    hoverWedgePath(phraseFan(4, open, 1, viewport), 4),
+  )
+})
+
 test('normal whale in PondOverlay opens circular quick-phrases bubbles on hover/focus without Activity Hub and degrades cleanly when handoff turns off', async t => {
   const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' })
   Object.defineProperty(dom.window.document, 'hidden', { configurable: true, get: () => false })
@@ -2229,7 +2283,8 @@ test('normal whale in PondOverlay opens circular quick-phrases bubbles on hover/
   // Shared CSS drives reveal, hit-testing, and phase/motion suppression identically across all popup kinds
   const styleText = mount.querySelector('style')?.textContent ?? ''
   assert.match(styleText, /\.dwp-popup\s*\{[^}]*pointer-events:\s*none;\s*opacity:\s*0;\s*visibility:\s*hidden/)
-  assert.match(styleText, /\.dwp-phrase-bubbles::before\s*\{[^}]*pointer-events:\s*inherit/)
+  assert.match(styleText, /\.dwp-fan-hover\s*\{[^}]*pointer-events:\s*inherit/)
+  assert.ok(popupEl.querySelector('.dwp-fan-hover path')?.getAttribute('d'), 'a hover wedge bridges the head and the bubbles')
   assert.match(styleText, /\.dwp-whale:is\(\[data-phase="active"\],\s*\[data-phase="diving"\],\s*\[data-phase\^="feedback-"\],\s*\[data-dragging="true"\],\s*\[data-coasting="true"\],\s*\[data-swimming="true"\]\)\s+\.dwp-popup/)
 
   // Mouse interaction (mousedown + dblclick pat) prevents pointer focus so bubbles close immediately on pointer leave
@@ -2282,6 +2337,8 @@ test('normal whale in PondOverlay opens circular quick-phrases bubbles on hover/
   const bubbles = [...mount.querySelectorAll<HTMLButtonElement>('[data-dsh-whale-phrase-bubbles] [data-phrase-id]')]
   assert.equal(bubbles.length, 2)
   assert.equal(bubbles[0].getAttribute('data-icon'), 'sparkle')
+  const slotAngles = () => [...popupEl.querySelectorAll<HTMLElement>('.dwp-phrase-slot')].map(el => el.style.getPropertyValue('--dwp-angle'))
+  assert.deepEqual(slotAngles(), ['-20deg', '20deg'], 'two bubbles straddle the head axis')
 
   // Clicking first bubble appends phrase, pops it, and leaves p2
   await act(async () => { bubbles[0].click() })
@@ -2291,6 +2348,7 @@ test('normal whale in PondOverlay opens circular quick-phrases bubbles on hover/
     [...mount.querySelectorAll('[data-dsh-whale-phrase-bubbles] [data-phrase-id]')].map(b => b.getAttribute('data-phrase-id')),
     ['p2'],
   )
+  assert.deepEqual(slotAngles(), ['0deg'], 'the remaining bubble slides along the ring to the axis')
 
   // Undo (appliedIds clears p1) restores p1 bubble cleanly
   await act(async () => {

@@ -221,6 +221,7 @@ interface WhalePopupArgs<T extends WhaleEntity = WhaleEntity> {
   readonly headRise: number
   readonly bubbleStyle: CSSProperties
   readonly active: boolean
+  readonly viewport: { readonly width: number; readonly height: number }
   readonly phrasesService: CompatibleQuickPhrases | null
   readonly lifecycle: WhaleLifecycleController
   readonly t: PropsLocale<typeof NS>['t']
@@ -244,14 +245,15 @@ const WHALE_POPUPS: {
       </div>
     )
   },
-  visitor({ whale, headRise, bubbleStyle, active, phrasesService, lifecycle, t }) {
+  visitor({ whale, headRise, bubbleStyle, active, viewport, phrasesService, lifecycle, t }) {
     if (phrasesService) {
       return (
         <PhraseThoughtBubbles
           service={phrasesService}
           active={active}
-          below={whale.slot.y < 128 + Math.max(0, headRise)}
-          style={bubbleStyle}
+          slot={whale.slot}
+          scale={whale.scale}
+          viewport={viewport}
           onApplied={() => lifecycle.tapWhale(whale.key)}
           t={t}
         />
@@ -807,9 +809,11 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, phrasesService, t, onActiv
       >
         <span className="dwp-active-halo" aria-hidden="true" />
         <svg className="dwp-water-back" viewBox="0 0 104 48" fill="none" aria-hidden="true">
-          <ellipse className="dwp-breathe-ring" cx="52" cy="21" rx="45" ry="14" stroke="var(--dwp-outer-ring)" strokeWidth="1" strokeDasharray="20 8 11 7 28 9" />
+          <g className="dwp-breathe-ring" stroke="url(#dwp-ring-grad)">
+            <ellipse cx="52" cy="22" rx="45" ry="13.5" />
+            <ellipse cx="52" cy="22" rx="38" ry="10.5" strokeWidth=".9" opacity=".7" />
+          </g>
           <ellipse cx="52" cy="21" rx="33" ry="12" fill="url(#dwp-well-grad)" />
-          <path d="M24 18.5Q52 11.5 80 18.5" stroke="var(--dwp-back-lip)" strokeWidth="1.1" strokeLinecap="round" />
         </svg>
         <div className="dwp-submerged" aria-hidden="true">
           <div className="dwp-sub-refract">
@@ -850,17 +854,13 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, phrasesService, t, onActiv
           </div>
         </div>
         <svg className="dwp-water-front" viewBox="0 0 104 48" fill="none" aria-hidden="true">
-          <path d="M21 18.5Q52 27.5 83 18.5 52 33.5 21 18.5Z" fill="var(--dwp-front-water)" />
-          <path d="M24 19.2C33 23.6 42 25.2 52 25.2 62 25.2 71 23.5 80 19.2" stroke="var(--dwp-foam-main)" strokeWidth="1.8" strokeLinecap="round" />
-          <path d="M31 23.2C40 26 48 26.8 58 26.2" stroke="var(--dwp-foam-soft)" strokeWidth="1.15" strokeLinecap="round" />
-          <circle cx="26.5" cy="21.4" r="1.35" fill="var(--dwp-foam-main)" />
-          <circle cx="76.5" cy="21.5" r="1.2" fill="var(--dwp-foam-main)" />
-          <path d="M36 30.2Q52 33 68 30.2" stroke="var(--dwp-shimmer)" strokeWidth="1.05" strokeLinecap="round" />
-          <path d="M44 34Q52 35.4 60 34" stroke="var(--dwp-shimmer)" strokeWidth=".9" strokeLinecap="round" opacity=".6" />
+          <path d="M20 20Q52 26.4 84 20 52 35 20 20Z" fill="var(--dwp-front-water)" opacity=".8" />
+          <path d="M20 20Q52 26 84 20 52 28.8 20 20Z" fill="var(--dwp-foam)" />
+          <path d="M39 30.6Q52 32.4 65 30.6" stroke="var(--dwp-shimmer)" strokeLinecap="round" />
         </svg>
       </button>
 
-      {renderWhalePopup({ whale, headRise, bubbleStyle, active: hovered || focused, phrasesService, lifecycle, t })}
+      {renderWhalePopup({ whale, headRise, bubbleStyle, active: hovered || focused, viewport: geom, phrasesService, lifecycle, t })}
 
       {!isVisitor && (
         <button
@@ -1168,6 +1168,10 @@ export function PondOverlay({ ctx, bridge, phrasesBridge, prefsStore, pondStorag
             <stop offset="84%" stopColor="var(--dwp-well-edge)" />
             <stop offset="100%" stopColor="transparent" />
           </radialGradient>
+          <linearGradient id="dwp-ring-grad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="var(--dwp-outer-ring)" stopOpacity=".25" />
+            <stop offset="100%" stopColor="var(--dwp-outer-ring)" />
+          </linearGradient>
         </defs>
       </svg>
       <WaterRippleLayer ripples={pond.ripples} />

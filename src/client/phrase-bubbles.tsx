@@ -1,25 +1,26 @@
 /** Hover/focus popup for normal (`visitor`) whales when Quick Phrases handoff is active: 1–4 circular icon bubbles. */
 
-import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { NS } from './locale.js'
+import { fanPoint, hoverWedgePath, isMirrored, outwardSide, phraseFan, type FanPoint } from './phrase-fan.js'
 import { MAX_SHORE_BUBBLES, type CompatibleQuickPhrases } from './phrases-client.js'
 
 const POP_MS = 230
 const noSubscription = () => () => {}
-const ARCH_Y: Record<number, readonly number[]> = {
-  1: [-4],
-  2: [-2, -8],
-  3: [0, -9, -4],
-  4: [3, -6, -10, -3],
-}
+/** Thought dots climbing from the ahoge to the bubbles: distance inside the ring, size, and offset from the fan axis. */
+const THOUGHT_DOTS = [
+  { inset: 31, size: 4, offset: -9 },
+  { inset: 23, size: 6, offset: -3 },
+] as const
 
-export function PhraseThoughtBubbles({ service, active, below, style, onApplied, t }: {
+export function PhraseThoughtBubbles({ service, active, slot, scale, viewport, onApplied, t }: {
   readonly service: CompatibleQuickPhrases
   readonly active: boolean
-  readonly below: boolean
-  readonly style: CSSProperties
+  readonly slot: FanPoint
+  readonly scale: number
+  readonly viewport: { readonly width: number; readonly height: number }
   readonly onApplied: () => void
   readonly t: PropsLocale<typeof NS>['t']
 }) {
@@ -36,12 +37,13 @@ export function PhraseThoughtBubbles({ service, active, below, style, onApplied,
   if (!phraseState.handoffEnabled || composer.menuOpen) return null
 
   const applied = new Set(composer.appliedIds)
-  const visibleBubbles = phraseState.phrases
-    .slice(0, MAX_SHORE_BUBBLES)
+  const topPhrases = phraseState.phrases.slice(0, MAX_SHORE_BUBBLES)
+  const visibleBubbles = topPhrases
     .filter(phrase => !applied.has(phrase.id) || popping.has(phrase.id))
   if (visibleBubbles.length === 0) return null
 
-  const archOffsets = ARCH_Y[visibleBubbles.length] ?? ARCH_Y[4]
+  const fan = phraseFan(visibleBubbles.length, slot, scale, viewport)
+  const middle = (visibleBubbles.length - 1) / 2
 
   const onBubbleClick = (phraseId: string) => {
     if (popping.has(phraseId) || service.applyPhrase(phraseId) !== 'added') return
@@ -67,52 +69,65 @@ export function PhraseThoughtBubbles({ service, active, below, style, onApplied,
       aria-label={t('shoreAriaLabel')}
       aria-hidden={!active || undefined}
       data-dsh-whale-phrase-bubbles=""
-      data-below={below || undefined}
-      style={style}
+      data-fan-axis={fan.axis}
+      style={{
+        ['--dwp-fan-y' as string]: `${fan.centerY}px`,
+        ['--dwp-fan-r' as string]: `${fan.radius}px`,
+      }}
       onMouseDown={e => { e.preventDefault(); e.stopPropagation() }}
       onPointerDown={e => e.stopPropagation()}
       onClick={e => e.stopPropagation()}
     >
-      <div className="dwp-phrase-row">
-        {visibleBubbles.map((phrase, index) => {
-          const isPopping = popping.has(phrase.id)
-          const fullAria = phrase.label && phrase.label !== phrase.text
-            ? `${phrase.label} · ${phrase.text}`
-            : phrase.text
-          return (
-            <Tooltip key={phrase.id} label={phrase.displayLabel} side={below ? 'bottom' : 'top'} delayMs={140} disabled={!active || isPopping} portal>
-              <span
-                className="dwp-phrase-slot"
-                style={{
-                  ['--dwp-arch' as string]: `${below ? -(archOffsets[index] ?? 0) : (archOffsets[index] ?? 0)}px`,
-                  ['--dwp-stagger' as string]: `${index * 42}ms`,
-                  ['--dwp-bob-dur' as string]: `${3.1 + (index % 3) * 0.45}s`,
-                  ['--dwp-bob-delay' as string]: `${-index * 0.75}s`,
-                }}
+      <svg className="dwp-fan-hover" width="1" height="1" aria-hidden="true"><path d={hoverWedgePath(fan, topPhrases.length)} /></svg>
+      {!isMirrored(fan.axis) && THOUGHT_DOTS.map(({ inset, size, offset }) => {
+        const p = fanPoint(fan.axis + offset, fan.radius - inset)
+        return (
+          <span
+            key={inset}
+            className="dwp-fan-dot"
+            aria-hidden="true"
+            style={{ width: size, height: size, left: p.x - size / 2, top: p.y - size / 2 }}
+          />
+        )
+      })}
+      {visibleBubbles.map((phrase, index) => {
+        const isPopping = popping.has(phrase.id)
+        const angle = fan.angles[index]
+        const outward = fanPoint(angle, 1)
+        const fullAria = phrase.label && phrase.label !== phrase.text
+          ? `${phrase.label} · ${phrase.text}`
+          : phrase.text
+        return (
+          <Tooltip key={phrase.id} label={phrase.displayLabel} side={outwardSide(angle)} delayMs={140} disabled={!active || isPopping} portal>
+            <span
+              className="dwp-phrase-slot"
+              style={{
+                ['--dwp-angle' as string]: `${angle}deg`,
+                ['--dwp-out-x' as string]: outward.x.toFixed(3),
+                ['--dwp-out-y' as string]: outward.y.toFixed(3),
+                ['--dwp-stagger' as string]: `${Math.round(Math.abs(index - middle) * 45)}ms`,
+                ['--dwp-bob-dur' as string]: `${3.1 + (index % 3) * 0.45}s`,
+                ['--dwp-bob-delay' as string]: `${-index * 0.75}s`,
+              }}
+            >
+              <button
+                type="button"
+                className="dwp-phrase-bubble"
+                data-phrase-id={phrase.id}
+                data-icon={phrase.icon}
+                data-popping={isPopping || undefined}
+                aria-label={fullAria}
+                disabled={!composer.editable || isPopping}
+                onClick={() => onBubbleClick(phrase.id)}
               >
-                <button
-                  type="button"
-                  className="dwp-phrase-bubble"
-                  data-phrase-id={phrase.id}
-                  data-icon={phrase.icon}
-                  data-popping={isPopping || undefined}
-                  aria-label={fullAria}
-                  disabled={!composer.editable || isPopping}
-                  onClick={() => onBubbleClick(phrase.id)}
-                >
-                  <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                    {phrase.iconPaths.map((d, i) => <path key={i} d={d} />)}
-                  </svg>
-                </button>
-              </span>
-            </Tooltip>
-          )
-        })}
-      </div>
-      <span className="dwp-peek-dots" aria-hidden="true">
-        <span className="dwp-peek-dot-lg" />
-        <span className="dwp-peek-dot-sm" />
-      </span>
+                <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  {phrase.iconPaths.map((d, i) => <path key={i} d={d} />)}
+                </svg>
+              </button>
+            </span>
+          </Tooltip>
+        )
+      })}
     </div>
   )
 }

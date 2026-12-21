@@ -57,6 +57,7 @@ export function apply(ctx: Context): void {
 
 export * from './hub-client.js'
 export { LABELS, NS } from './locale.js'
+export * from './phrase-fan.js'
 export * from './phrases-client.js'
 export * from './pond-layout.js'
 export * from './pond-storage.js'
