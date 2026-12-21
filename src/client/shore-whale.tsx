@@ -49,9 +49,10 @@ function measureShoreAnchor(card: HTMLElement | null): ShoreAnchorGeometry | nul
   if (rect.width < 120 || rect.height < 24) return null
   const vw = typeof window !== 'undefined' ? window.innerWidth : 1280
   const topEdge = measureVisibleDockTop(card)
-  // Sit just left of the quiet waterdrop dot (`right: 16px`), kissing the upper edge of the composer stack.
-  const whaleX = Math.max(44, Math.min(vw - 36, Math.round(rect.right - 56)))
-  const whaleY = Math.max(54, Math.round(topEdge - 14))
+  // Sit cleanly left of the corner waterdrop (even when expanded with an applied count badge)
+  // and perch right above the composer stack's upper hairline.
+  const whaleX = Math.max(44, Math.min(vw - 36, Math.round(rect.right - 74)))
+  const whaleY = Math.max(54, Math.round(topEdge - 19))
   const maxBubblesWidth = Math.max(150, Math.min(540, Math.round(whaleX - Math.max(12, rect.left) - 28)))
   return { whaleX, whaleY, maxBubblesWidth, viewportWidth: vw }
 }
@@ -254,6 +255,27 @@ export function ShoreWhale({ service, bridge, prefs, sound, inConversation, t }:
         aria-label={t('shoreAriaLabel')}
         style={{ maxWidth: `${anchor.maxBubblesWidth}px` }}
       >
+        <button
+          type="button"
+          className="dwp-shore-pill dwp-shore-manage"
+          aria-label={t('shoreManagePhrases')}
+          title={t('shoreManagePhrases')}
+          onMouseDown={e => e.preventDefault()}
+          onClick={() => service.openManager({ start: 'list' })}
+        >
+          <IconPlusOutlineRegular size={11} aria-hidden="true" />
+        </button>
+        {overflowCount > 0 && (
+          <button
+            type="button"
+            className="dwp-shore-pill dwp-shore-more"
+            aria-label={t('shoreMorePhrases')}
+            onMouseDown={e => e.preventDefault()}
+            onClick={() => setExpanded(true)}
+          >
+            +{overflowCount}
+          </button>
+        )}
         {visiblePhrases.map((phrase, idx) => {
           const isApplied = appliedSet.has(phrase.id)
           return (
@@ -274,27 +296,6 @@ export function ShoreWhale({ service, bridge, prefs, sound, inConversation, t }:
             </button>
           )
         })}
-        {overflowCount > 0 && (
-          <button
-            type="button"
-            className="dwp-shore-pill dwp-shore-more"
-            aria-label={t('shoreMorePhrases')}
-            onMouseDown={e => e.preventDefault()}
-            onClick={() => setExpanded(true)}
-          >
-            +{overflowCount}
-          </button>
-        )}
-        <button
-          type="button"
-          className="dwp-shore-pill dwp-shore-manage"
-          aria-label={t('shoreManagePhrases')}
-          title={t('shoreManagePhrases')}
-          onMouseDown={e => e.preventDefault()}
-          onClick={() => service.openManager({ start: 'list' })}
-        >
-          <IconPlusOutlineRegular size={11} aria-hidden="true" />
-        </button>
       </div>
 
       <span className="dwp-shore-dots" aria-hidden="true">

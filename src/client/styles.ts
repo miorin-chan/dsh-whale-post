@@ -380,7 +380,7 @@ ${liftRules(`${IDLE_FLOAT} .dwp-btn:focus-visible`)}
 .dwp-shore-sprite-custom { width: 44px; height: 44px; border-radius: 10px; }
 
 .dwp-shore-dots {
-  position: absolute; right: calc(100% + 2px); bottom: 18px;
+  position: absolute; right: calc(100% + 1px); bottom: 19px;
   display: flex; align-items: center; gap: 3px; pointer-events: none;
   transition: opacity 200ms ease;
 }
@@ -393,7 +393,7 @@ ${liftRules(`${IDLE_FLOAT} .dwp-btn:focus-visible`)}
 .dwp-shore-dot-sm { width: 3.8px; height: 3.8px; }
 
 .dwp-shore-bubbles {
-  position: absolute; right: calc(100% + 16px); bottom: 8px;
+  position: absolute; right: calc(100% + 15px); bottom: 10px;
   display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 5px;
   width: max-content; pointer-events: auto;
 }
