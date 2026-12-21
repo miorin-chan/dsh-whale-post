@@ -1670,22 +1670,44 @@ test('only whale-girl mounts eye patches, blinks via DOM attribute with zero Rea
   assert.equal(box()!.getAttribute('data-eye'), 'happy', 'happy squint stays held through dive')
 })
 
-test('sizeJitter rolls ±8% per-whale scale and toggles --dwp-scale on .dwp-btn only', async test => {
-  // Default off stays at exact scale 1; enabling rolls ±8% across request and visitor spawns
-  let r = 0
-  const life = plugin.createWhaleLifecycle({ random: () => r })
+test('sizeJitter rolls independent ±8% scale and ±20% repulsion spacing, and toggles --dwp-scale on .dwp-btn only', async test => {
+  // Default off stays at exact scale 1 & spacing 1; enabling rolls scale and spacing independently
+  let queue: number[] = []
+  const life = plugin.createWhaleLifecycle({ random: () => (queue.length ? queue.shift()! : 0.5) })
   life.sync({ feed: makeFeed([makeRow('s-off')]), prefs: plugin.DEFAULT_PREFERENCES, geom: WIDE_GEOM, currentSessionId: undefined })
   assert.equal(life.getSnapshot().whales[0]?.scale, 1)
+  assert.equal(life.getSnapshot().whales[0]?.spacing, 1)
 
   const jitterPrefs = { ...plugin.DEFAULT_PREFERENCES, sizeJitter: true }
+  queue = [0, 1]
   life.sync({ feed: makeFeed([makeRow('s-off')]), prefs: jitterPrefs, geom: WIDE_GEOM, currentSessionId: undefined })
+  // First two draws: scale=0 (0.92), spacing=1 (1.2) -> uncorrelated!
   assert.equal(life.getSnapshot().whales[0]?.scale, 0.92)
-  r = 1
+  assert.equal(life.getSnapshot().whales[0]?.spacing, 1.2)
+  queue = [1, 0]
   life.sync({ feed: makeFeed([makeRow('s-off'), makeRow('s-max')]), prefs: jitterPrefs, geom: WIDE_GEOM, currentSessionId: undefined })
-  assert.equal(life.getSnapshot().whales.find(w => w.key === 'approvals:s-max')?.scale, 1.08)
-  r = Number.NaN
-  life.summonVisitor()
-  assert.equal(life.getSnapshot().whales.find(w => w.kind === 'visitor')?.scale, 1)
+  const wMax = life.getSnapshot().whales.find(w => w.key === 'approvals:s-max')!
+  // Next two draws: scale=1 (1.08), spacing=0 (0.8) -> big whale can still have a small repulsion radius
+  assert.equal(wMax.scale, 1.08)
+  assert.equal(wMax.spacing, 0.8)
+  // occupiedAnchors averages pair spacing ((1.2 + 0.8) / 2 = 1.0)
+  assert.equal(life.occupiedAnchors('approvals:s-max')[0]?.spacing, 1)
+
+  // Layout respects per-whale repulsion radius (1.2 pair rejects 88px; 0.8 pair allows 70px)
+  const pt = { x: 400, y: 360 }
+  assert.equal(plugin.isAllowedRestPoint({ x: 488, y: 360 }, WIDE_GEOM, [{ ...pt, spacing: 1.2 }], 'free', false, 1.2), false)
+  assert.equal(plugin.isAllowedRestPoint({ x: 470, y: 360 }, WIDE_GEOM, [{ ...pt, spacing: 0.8 }], 'free', false, 0.8), true)
+  const pushed = plugin.findReturnTarget({ x: 480, y: 360 }, WIDE_GEOM, [{ ...pt, spacing: 1.2 }], 'free', false, 1.2)
+  assert.ok(Math.hypot(pushed.x - pt.x, pushed.y - pt.y) >= plugin.MIN_WHALE_SPACING * 1.2 - 1)
+
+  // Non-finite random falls back cleanly to 1
+  const nanLife = plugin.createWhaleLifecycle({ random: () => Number.NaN })
+  nanLife.sync({ feed: makeFeed([]), prefs: jitterPrefs, geom: WIDE_GEOM, currentSessionId: undefined, surfaceReady: true })
+  nanLife.summonVisitor()
+  const nanVis = nanLife.getSnapshot().whales.find(w => w.kind === 'visitor')!
+  assert.equal(nanVis.scale, 1)
+  assert.equal(nanVis.spacing, 1)
+  nanLife.dispose()
   life.dispose()
 
   // React toggle applies --dwp-scale to .dwp-btn (leaving .dwp-whale unscaled) and clears it when toggled off

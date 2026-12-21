@@ -3,6 +3,7 @@
 import type { MaxVisibleCount, WaterZone } from './preferences.js'
 
 export interface Point { readonly x: number; readonly y: number }
+export interface WhaleAnchor extends Point { readonly spacing?: number }
 export interface Box { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number }
 
 export interface PondGeometry {
@@ -281,9 +282,12 @@ function dockBounds(g: PondGeometry, count = 0): Box {
   return { left: Math.max(g.safeLeft, right - width), top, right, bottom: g.safeBottom }
 }
 
+const pairSpacing = (base: number, other: WhaleAnchor, self?: number): number =>
+  base * (self === undefined ? (other.spacing ?? 1) : (self + (other.spacing ?? 1)) / 2)
+
 /** True when a resting whale at `p` is within the allowed safe water and clear of obstacles/siblings. */
 export function isAllowedRestPoint(
-  p: Point, g: PondGeometry, occupied: readonly Point[] = [], zone?: WaterZone, override = false,
+  p: Point, g: PondGeometry, occupied: readonly WhaleAnchor[] = [], zone?: WaterZone, override = false, selfSpacing?: number,
 ): boolean {
   if (override) {
     const b = dragBounds(g)
@@ -297,7 +301,7 @@ export function isAllowedRestPoint(
     if (p.x < d.left || p.x > d.right || p.y < d.top || p.y > d.bottom) return false
   }
   const minSep = MIN_WHALE_SPACING * 0.92
-  return occupied.every(o => Math.hypot(p.x - o.x, p.y - o.y) >= minSep)
+  return occupied.every(o => Math.hypot(p.x - o.x, p.y - o.y) >= pairSpacing(minSep, o, selfSpacing))
 }
 
 function pickClosest(points: readonly Point[], ref: Point, g: PondGeometry, zone?: WaterZone, occupiedCount = 0): Point {
@@ -359,16 +363,19 @@ function enforceZoneBounds(pt: Point, ref: Point, g: PondGeometry, obstacles: re
   return { x, y }
 }
 
-function resolveCrowding(start: Point, ref: Point, g: PondGeometry, occupied: readonly Point[], zone?: WaterZone): Point {
+function resolveCrowding(
+  start: Point, ref: Point, g: PondGeometry, occupied: readonly WhaleAnchor[], zone?: WaterZone, selfSpacing?: number,
+): Point {
   const obstacles = activeObstacles(g, zone)
   let { x, y } = enforceZoneBounds(start, ref, g, obstacles, occupied.length, zone)
   for (let pass = 0; pass < 6; pass++) {
     let pushed = false
     for (const o of occupied) {
+      const targetDist = pairSpacing(MIN_WHALE_SPACING, o, selfSpacing)
       const dist = Math.hypot(x - o.x, y - o.y)
-      if (dist >= MIN_WHALE_SPACING) continue
+      if (dist >= targetDist) continue
       const angle = dist > 1 ? Math.atan2(y - o.y, x - o.x) : -Math.PI / 2
-      const step = (MIN_WHALE_SPACING - dist) + 4
+      const step = (targetDist - dist) + 4
       x = clamp(Math.round(x + Math.cos(angle) * step), g.safeLeft, g.safeRight)
       y = clamp(Math.round(y + Math.sin(angle) * step), g.safeTop, g.safeBottom)
       const escaped = enforceZoneBounds({ x, y }, ref, g, obstacles, occupied.length, zone)
@@ -378,8 +385,11 @@ function resolveCrowding(start: Point, ref: Point, g: PondGeometry, occupied: re
     }
     if (!pushed) break
   }
-  if (occupied.some(o => Math.hypot(x - o.x, y - o.y) < MIN_WHALE_SPACING * 0.85)) {
-    const clear = gridFallback(g).filter(q => !insideAnyObstacle(q, obstacles) && occupied.every(o => Math.hypot(q.x - o.x, q.y - o.y) >= MIN_WHALE_SPACING))
+  if (occupied.some(o => Math.hypot(x - o.x, y - o.y) < pairSpacing(MIN_WHALE_SPACING * 0.85, o, selfSpacing))) {
+    const clear = gridFallback(g).filter(q =>
+      !insideAnyObstacle(q, obstacles)
+      && occupied.every(o => Math.hypot(q.x - o.x, q.y - o.y) >= pairSpacing(MIN_WHALE_SPACING, o, selfSpacing)),
+    )
     if (clear.length > 0) return pickClosest(clear, ref, g, zone, occupied.length)
   }
   return { x, y }
@@ -387,7 +397,7 @@ function resolveCrowding(start: Point, ref: Point, g: PondGeometry, occupied: re
 
 /** Find the nearest graceful allowed landing spot when a whale is released outside safe water. */
 export function findReturnTarget(
-  p: Point, g: PondGeometry, occupied: readonly Point[] = [], zone?: WaterZone, override = false,
+  p: Point, g: PondGeometry, occupied: readonly WhaleAnchor[] = [], zone?: WaterZone, override = false, selfSpacing?: number,
 ): WhaleSlot {
   if (override) return toSlot(p.x, p.y, g, true)
   const insetX = Math.min(16, Math.round((g.safeRight - g.safeLeft) * 0.1))
@@ -398,16 +408,16 @@ export function findReturnTarget(
   const cy = p.y < g.safeTop ? g.safeTop + insetY
     : p.y > g.safeBottom ? g.safeBottom - insetY
       : Math.round(p.y)
-  const settled = resolveCrowding({ x: clamp(cx, g.safeLeft, g.safeRight), y: clamp(cy, g.safeTop, g.safeBottom) }, p, g, occupied, zone)
+  const settled = resolveCrowding({ x: clamp(cx, g.safeLeft, g.safeRight), y: clamp(cy, g.safeTop, g.safeBottom) }, p, g, occupied, zone, selfSpacing)
   return toSlot(settled.x, settled.y, g)
 }
 
 export function clampWhalePosition(
-  anchor: { readonly nx: number; readonly ny: number }, g: PondGeometry, occupied: readonly Point[] = [], zone?: WaterZone,
+  anchor: { readonly nx: number; readonly ny: number }, g: PondGeometry, occupied: readonly WhaleAnchor[] = [], zone?: WaterZone, selfSpacing?: number,
 ): WhaleSlot {
   const x = clamp(Math.round(g.safeLeft + anchor.nx * (g.safeRight - g.safeLeft)), g.safeLeft, g.safeRight)
   const y = clamp(Math.round(g.safeTop + anchor.ny * (g.safeBottom - g.safeTop)), g.safeTop, g.safeBottom)
-  const settled = resolveCrowding({ x, y }, { x, y }, g, occupied, zone)
+  const settled = resolveCrowding({ x, y }, { x, y }, g, occupied, zone, selfSpacing)
   return toSlot(settled.x, settled.y, g)
 }
 
@@ -477,19 +487,21 @@ function gridFallback(g: PondGeometry): Point[] {
   return pts
 }
 
-function minDist(p: Point, list: readonly Point[]): number {
+function minDist(p: Point, list: readonly WhaleAnchor[], self?: number): number {
   let best = Infinity
   for (const o of list) {
-    const d = Math.hypot(p.x - o.x, p.y - o.y)
+    const d = Math.hypot(p.x - o.x, p.y - o.y) / pairSpacing(1, o, self)
     if (d < best) best = d
   }
   return best
 }
 
-function pickWeighted(candidates: readonly Point[], occupied: readonly Point[], recent: readonly Point[], rng: () => number): Point {
+function pickWeighted(
+  candidates: readonly Point[], occupied: readonly WhaleAnchor[], recent: readonly Point[], rng: () => number, self?: number,
+): Point {
   if (candidates.length === 1) return candidates[0]
   const weights = candidates.map(p => {
-    const dOcc = occupied.length ? Math.min(minDist(p, occupied), 280) : 220
+    const dOcc = occupied.length ? Math.min(minDist(p, occupied, self), 280) : 220
     const dRec = recent.length ? Math.min(minDist(p, recent), 260) : 220
     const occFactor = Math.max(0.25, dOcc / 140)
     const recFactor = Math.max(0.15, dRec / 140)
@@ -504,13 +516,14 @@ function pickWeighted(candidates: readonly Point[], occupied: readonly Point[], 
   return candidates[candidates.length - 1]
 }
 
-export function allocateWhaleSlot({ key, zone, geom, occupied, pointer, recent = [], random = Math.random }: {
+export function allocateWhaleSlot({ key, zone, geom, occupied, pointer, recent = [], spacing = 1, random = Math.random }: {
   readonly key: string
   readonly zone: WaterZone
   readonly geom: PondGeometry
-  readonly occupied: readonly Point[]
+  readonly occupied: readonly WhaleAnchor[]
   readonly pointer: Point | null
   readonly recent?: readonly Point[]
+  readonly spacing?: number
   readonly random?: () => number
 }): WhaleSlot {
   const rng = () => {
@@ -526,7 +539,7 @@ export function allocateWhaleSlot({ key, zone, geom, occupied, pointer, recent =
   const pts = rawPts.map(jitterPoint)
 
   const obstacles = activeObstacles(geom, zone)
-  const clearOthers = (p: Point, d: number) => occupied.every(o => Math.hypot(p.x - o.x, p.y - o.y) >= d)
+  const clearOthers = (p: Point, d: number) => occupied.every(o => Math.hypot(p.x - o.x, p.y - o.y) >= pairSpacing(d, o, spacing))
   const clearPtr = (p: Point) => !pointer || Math.hypot(p.x - pointer.x, p.y - pointer.y) >= POINTER_GUARD_RADIUS
   const clearObs = (p: Point) => !insideAnyObstacle(p, obstacles)
   const clearRecent = (p: Point) => recent.every(r => Math.hypot(p.x - r.x, p.y - r.y) >= RECENT_AVOID_RADIUS)
@@ -547,16 +560,16 @@ export function allocateWhaleSlot({ key, zone, geom, occupied, pointer, recent =
       const fresh = comfyFresh.length ? comfyFresh : strict.filter(clearRecent)
       const comfy = fresh.length ? fresh : strict.filter(p => clearOthers(p, COMFORT_WHALE_SPACING))
       const tier = comfy.length ? comfy : strict
-      chosen = pickWeighted(tier, occupied, recent, rng)
+      chosen = pickWeighted(tier, occupied, recent, rng, spacing)
     }
   } else {
     const relaxedObs = allPts.filter(p => clearObs(p) && clearOthers(p, MIN_WHALE_SPACING * 0.82))
     const relaxed = relaxedObs.length ? relaxedObs : allPts.filter(p => clearOthers(p, MIN_WHALE_SPACING * 0.82))
     if (relaxed.length) {
-      chosen = zone === 'dock' ? relaxed[0] : pickWeighted(relaxed, occupied, recent, rng)
+      chosen = zone === 'dock' ? relaxed[0] : pickWeighted(relaxed, occupied, recent, rng, spacing)
     } else {
       chosen = allPts.reduce((best, p) => {
-        const score = (q: Point) => (occupied.length ? minDist(q, occupied) : 999)
+        const score = (q: Point) => (occupied.length ? minDist(q, occupied, spacing) : 999)
           + (pointer ? Math.min(Math.hypot(q.x - pointer.x, q.y - pointer.y), POINTER_GUARD_RADIUS) * 0.35 : 0)
           - (clearObs(q) ? 0 : 200)
         return score(p) > score(best) ? p : best

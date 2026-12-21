@@ -32,8 +32,8 @@ Open the **Whale post** detail page in **Plugins** to customize:
   extra requests queue in FIFO order behind a bottom-right buoy.
 - **Waterdrop sound**: synthesized Web Audio cues on breach, tap, dive, and Inbox Zero (on by default,
   with an inline **Test** button).
-- **Subtle size variation** (off by default): vary each surfacing whale’s size slightly (`±8%`)
-  while keeping peek bubbles and controls crisp.
+- **Subtle size variation** (off by default): vary each surfacing whale’s size (`±8%`)
+  and personal repulsion spacing (`±20%`) independently while keeping peek bubbles and controls crisp.
 - **Other sessions only** and **Keep sidebar quiet**: optionally skip the active conversation
   and suppress auto-expanding a collapsed Activity hub sidebar while Whale post is active.
 - **Occasional visits** (off by default): pick `5–30s`, `5–12m`, `12–30m`,

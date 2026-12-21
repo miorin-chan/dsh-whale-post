@@ -2,7 +2,7 @@
 
 import {
   dragBounds, findReturnTarget, isAllowedRestPoint, sameGeometry,
-  type Point, type PondGeometry,
+  type Point, type PondGeometry, type WhaleAnchor,
 } from './pond-layout.js'
 import type { WaterZone } from './preferences.js'
 
@@ -118,7 +118,7 @@ export function updateDragTarget(state: WhaleMotionState, rawTarget: Point, geom
 }
 
 function startSwimPlan(
-  state: WhaleMotionState, geom: PondGeometry, occupied: readonly Point[], fromRest: boolean, zone?: WaterZone, override = false,
+  state: WhaleMotionState, geom: PondGeometry, occupied: readonly WhaleAnchor[], fromRest: boolean, zone?: WaterZone, override = false,
 ): void {
   const target = findReturnTarget({ x: state.x, y: state.y }, geom, occupied, zone, override)
   const dx = target.x - state.x
@@ -156,7 +156,7 @@ function startSwimPlan(
 export function releaseDragMotion(
   state: WhaleMotionState,
   geom: PondGeometry,
-  occupied: readonly Point[],
+  occupied: readonly WhaleAnchor[],
   nowMs: number,
   zone?: WaterZone,
   override = false,
@@ -199,7 +199,7 @@ export function releaseDragMotion(
 export function startSwimBack(
   state: WhaleMotionState,
   geom: PondGeometry,
-  occupied: readonly Point[],
+  occupied: readonly WhaleAnchor[],
   zone?: WaterZone,
   override = false,
 ): { readonly phaseChanged: boolean; readonly facingChanged: boolean } {
@@ -219,7 +219,7 @@ export function stepWhaleMotion(
   state: WhaleMotionState,
   nowMs: number,
   geom: PondGeometry,
-  occupied: readonly Point[],
+  occupied: readonly WhaleAnchor[],
   zone?: WaterZone,
   override = false,
 ): MotionStepResult {
