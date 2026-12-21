@@ -43,6 +43,17 @@
   跨标签监听 `storage` 事件。
   导入本机图片时校验白名单 MIME、文件大小与 SVG 安全规则（拒绝脚本与事件属性），保留动图 GIF 原帧，
   按需缩放静态大图，不上传网络。
+- **水面状态持久化（`pond-storage.ts`）**：使用版本化键 `dsh.whale-post.pond-state.v1` 保存全部非退场小鲸鱼的 `kind`、
+  `key`、`slot`（`x`、`y`、`offsetX`、`facing`）、`scale`、`spacing`、`emergedAt`、`pinnedByUser`、
+  互动计数（`petCount`、`patCount`、`lastInteraction` 或 `interactedViaPond`）与在途运动物理 `motion`（`phase`、
+  `x`、`y`、`vx`、`vy`、`rot`、`vrot`、`lift`、`vlift`、`sx`、`sy`、`facing`、`coastElapsed`、
+  `swim` 曲线与 `savedAt`），以及 `nextVisitorSeq`、`recentSpawns` 与 `dismissed` 队列；
+  写入按结构签名去重且在空池时自动清理键，解析时严格校验版本、有限数值范围、唯一键与嵌套运动结构。
+  启动恢复按真实对话页激活时机（`conversationActive`）水合自由冒头与常用附言小鲸鱼，
+  避免在插件/设置页拿非对话几何覆盖持久化坐标；
+  中控台与常用附言异步连接前保留待恢复记录，已解决请求不复活并在宽限期后清理；面板切换、
+  页面隐藏与卸载（`pagehide` / `beforeunload` / `visibilitychange`）时将活跃物理状态无损快照落盘，
+  重挂载时经 `restoreWhaleMotion` 按真实流逝时间推进，短时切回无缝接续动画，长时关闭则物理结算至最终安全落点。
 - **偶尔冒头与唯一自由冒头鲸鱼**：默认 `casualVisit = 'off'`、`singleVisitor = true`；
   开启后在 `createWhaleLifecycle` 内维护自由冒头小鲸鱼（`kind: 'visitor'`）与随机计时器（`quick` 5–30 秒、
   `short` 5–12 分钟、`medium` 12–30 分钟），不渲染待处理请求气泡或关闭按钮，不转发 `hub.activate`。

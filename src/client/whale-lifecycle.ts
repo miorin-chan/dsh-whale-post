@@ -6,11 +6,18 @@ import {
   type Point, type PondGeometry, type WhaleAnchor, type WhaleSlot,
 } from './pond-layout.js'
 import {
+  MAX_PERSISTED_DISMISSED, MAX_PERSISTED_WHALES, POND_STATE_VERSION,
+  type PersistedPlayfulWhale, type PersistedRequestWhale, type PersistedWhaleMotion, type PersistedWhaleRecord,
+  type PondStateStore,
+} from './pond-storage.js'
+import {
   CASUAL_VISIT_RANGES_MS,
   type ActiveCasualVisitCadence,
+  type WaterZone,
   type WhalePreferences,
 } from './preferences.js'
 import type { SoundCue } from './sound.js'
+import { restoreWhaleMotion, serializeWhaleMotion, type WhaleMotionState } from './whale-motion.js'
 
 export const VISITOR_WHALE_KEY = 'dsh-whale-post:visitor'
 export const PHRASES_WHALE_KEY = 'dsh-whale-post:phrases'
@@ -101,7 +108,9 @@ export interface SyncInput {
   readonly geom: PondGeometry
   readonly currentSessionId: string | undefined
   readonly surfaceReady?: boolean
+  readonly conversationActive?: boolean
   readonly phrasesEnabled?: boolean
+  readonly phrasesConnected?: boolean
 }
 
 export interface WhaleLifecycleController {
@@ -111,6 +120,11 @@ export interface WhaleLifecycleController {
   setPointer(point: Point | null): void
   relayout(geom: PondGeometry, zone: WhalePreferences['zone'], dragOverridesZone?: boolean): void
   moveWhale(key: string, point: Point, geom: PondGeometry, emitWake: boolean, dragOverridesZone?: boolean): void
+  setWhaleMotion(key: string, motion: PersistedWhaleMotion | null): void
+  peekWhaleMotion(key: string): PersistedWhaleMotion | null
+  takeWhaleMotion(
+    key: string, geom: PondGeometry, zone: WaterZone, override: boolean, nowPerfMs?: number, reducedMotion?: boolean,
+  ): WhaleMotionState | null
   emitWake(point: Point): void
   occupiedAnchors(excludeKey?: string): WhaleAnchor[]
   hoverWhale(key: string): void
@@ -183,6 +197,7 @@ interface LiveWhaleBase {
   emergedAt: number
   pinnedByUser: boolean
   tapTick: number
+  motion: PersistedWhaleMotion | null
   timer?: ReturnType<typeof setTimeout>
 }
 
@@ -213,14 +228,33 @@ const isEligible = (row: ActivityRow, onlyOther: boolean, currentSessionId: stri
   row.item.urgency === 'attention' && row.item.navigation !== true
   && !(onlyOther && currentSessionId && row.item.sessionId === currentSessionId)
 
+const VISITOR_SEQ_PREFIX = `${VISITOR_WHALE_KEY}:`
+const DEFAULT_REQUEST_GRACE_MS = 15_000
+
+const parseVisitorSeq = (key: string): number => {
+  if (!key.startsWith(VISITOR_SEQ_PREFIX)) return 0
+  const n = Number(key.slice(VISITOR_SEQ_PREFIX.length))
+  return Number.isInteger(n) && n > 0 ? n : 0
+}
+
+const clampJitter = (val: number, jitter: number): number =>
+  Number(Math.max(1 - jitter, Math.min(1 + jitter, val)).toFixed(3))
+
 export function createWhaleLifecycle(options: {
   readonly now?: () => number
   readonly random?: () => number
   readonly timings?: Partial<LifecycleTimings>
   readonly onSound?: (cue: SoundCue) => void
+  readonly persistence?: PondStateStore | null
+  readonly requestGraceMs?: number
+  readonly isReducedMotion?: () => boolean
 } = {}): WhaleLifecycleController {
   const now = options.now ?? (() => Date.now())
   const random = options.random ?? Math.random
+  const persistence = options.persistence ?? null
+  const requestGraceMs = options.requestGraceMs ?? DEFAULT_REQUEST_GRACE_MS
+  const isReducedMotion = options.isReducedMotion
+    ?? (() => typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
   const t: LifecycleTimings = {
     ...DEFAULT_TIMINGS, ...options.timings,
     rippleDurations: { ...DEFAULT_TIMINGS.rippleDurations, ...options.timings?.rippleDurations },
@@ -234,6 +268,11 @@ export function createWhaleLifecycle(options: {
   const recentSpawns: Point[] = []
   const rippleTimers = new Map<number, ReturnType<typeof setTimeout>>()
   const listeners = new Set<() => void>()
+  const pendingVisitors: PersistedPlayfulWhale[] = []
+  let pendingPhrases: PersistedPlayfulWhale | null = null
+  const pendingRequests = new Map<string, { readonly record: PersistedRequestWhale; readonly fromStorage: boolean }>()
+  const pendingDismissed = new Set<string>()
+  let firstFeedAt: number | null = null
 
   const recordSpawn = (pt: Point) => {
     recentSpawns.push({ x: pt.x, y: pt.y })
@@ -262,6 +301,135 @@ export function createWhaleLifecycle(options: {
   let queuedCount = 0
   let dismissedCount = 0
   let snapshot: PondSnapshot = { whales: [], ripples: [], queuedCount: 0, dismissedCount: 0 }
+
+  const loadedState = persistence?.load() ?? null
+  if (loadedState) {
+    nextVisitorSeq = Math.max(1, loadedState.nextVisitorSeq)
+    for (const pt of loadedState.recentSpawns.slice(-3)) recentSpawns.push({ x: pt.x, y: pt.y })
+    for (const key of loadedState.dismissed) pendingDismissed.add(key)
+    for (const rec of loadedState.whales) {
+      if (rec.kind === 'visitor') {
+        pendingVisitors.push(rec)
+        const seq = parseVisitorSeq(rec.key)
+        if (seq >= nextVisitorSeq) nextVisitorSeq = seq + 1
+      } else if (rec.kind === 'phrases') {
+        pendingPhrases = rec
+      } else {
+        pendingRequests.set(rec.key, { record: rec, fromStorage: !pendingDismissed.has(rec.key) })
+      }
+    }
+  }
+
+  const toPersistedRecord = (w: LiveWhale): PersistedWhaleRecord => (w.kind === 'request'
+    ? {
+        kind: 'request',
+        key: w.key,
+        slot: w.slot,
+        scale: w.scale,
+        spacing: w.spacing,
+        emergedAt: w.emergedAt,
+        pinnedByUser: w.pinnedByUser,
+        interactedViaPond: w.interactedViaPond,
+        ...(w.motion ? { motion: w.motion } : {}),
+      }
+    : {
+        kind: w.kind,
+        key: w.key,
+        slot: w.slot,
+        scale: w.scale,
+        spacing: w.spacing,
+        emergedAt: w.emergedAt,
+        pinnedByUser: w.pinnedByUser,
+        petCount: w.petCount,
+        patCount: w.patCount,
+        lastInteraction: w.lastInteraction,
+        ...(w.motion ? { motion: w.motion } : {}),
+      })
+
+  const stashRequest = (w: LiveRequestWhale) => {
+    pendingRequests.set(w.key, { record: toPersistedRecord(w) as PersistedRequestWhale, fromStorage: false })
+    if (pendingRequests.size > MAX_PERSISTED_WHALES) {
+      const oldest = pendingRequests.keys().next().value
+      if (oldest !== undefined) pendingRequests.delete(oldest)
+    }
+  }
+
+  const persistNow = () => {
+    if (!persistence || disposed) return
+    const persistedWhales: PersistedWhaleRecord[] = []
+    const seen = new Set<string>()
+    const pushUnique = (rec: PersistedWhaleRecord) => {
+      if (seen.has(rec.key) || persistedWhales.length >= MAX_PERSISTED_WHALES) return
+      seen.add(rec.key)
+      persistedWhales.push(rec)
+    }
+    for (const w of whales.values()) {
+      if (isExiting(w.phase)) continue
+      pushUnique(toPersistedRecord(w))
+    }
+    for (const v of pendingVisitors) pushUnique(v)
+    if (pendingPhrases) pushUnique(pendingPhrases)
+    for (const entry of pendingRequests.values()) pushUnique(entry.record)
+
+    const dismissedList: string[] = []
+    const dismissedSeen = new Set<string>()
+    for (const key of dismissed) {
+      if (dismissedList.length < MAX_PERSISTED_DISMISSED && !dismissedSeen.has(key)) {
+        dismissedSeen.add(key)
+        dismissedList.push(key)
+      }
+    }
+    for (const key of pendingDismissed) {
+      if (dismissedList.length < MAX_PERSISTED_DISMISSED && !dismissedSeen.has(key)) {
+        dismissedSeen.add(key)
+        dismissedList.push(key)
+      }
+    }
+
+    persistence.save({
+      version: POND_STATE_VERSION,
+      savedAt: now(),
+      nextVisitorSeq,
+      recentSpawns: recentSpawns.map(pt => ({ x: pt.x, y: pt.y })),
+      dismissed: dismissedList,
+      whales: persistedWhales,
+    })
+  }
+
+  const resolveRestoredPlacement = (
+    rec: PersistedWhaleRecord,
+    geom: PondGeometry,
+    occupied: readonly WhaleAnchor[],
+    prefs: WhalePreferences,
+  ): { readonly slot: WhaleSlot; readonly scale: number; readonly spacing: number; readonly pinnedByUser: boolean; readonly motion: PersistedWhaleMotion | null } => {
+    const scale = prefs.sizeJitter ? clampJitter(rec.scale, WHALE_SIZE_JITTER) : 1
+    const spacing = prefs.sizeJitter ? clampJitter(rec.spacing, WHALE_SPACING_JITTER) : 1
+    const override = prefs.dragOverridesZone
+    const pinnedFree = override && rec.pinnedByUser
+    const baseSlot = pinnedFree
+      ? toSlot(rec.slot.x, rec.slot.y, geom, true)
+      : clampWhalePosition(rec.slot, geom, occupied, prefs.zone, spacing)
+
+    if (!rec.motion) {
+      return { slot: baseSlot, scale, spacing, pinnedByUser: rec.pinnedByUser, motion: null }
+    }
+
+    const pairOccupied = occupied.map(o => ({ x: o.x, y: o.y, spacing: (spacing + (o.spacing ?? 1)) / 2 }))
+    const res = restoreWhaleMotion(
+      rec.motion, geom, pairOccupied, 0, Math.max(0, now() - rec.motion.savedAt), prefs.zone, override, isReducedMotion(),
+    )
+    if (!res.motion) {
+      const pt = res.finalPoint ?? { x: baseSlot.x, y: baseSlot.y }
+      return { slot: toSlot(pt.x, pt.y, geom, override), scale, spacing, pinnedByUser: true, motion: null }
+    }
+    return {
+      slot: baseSlot,
+      scale,
+      spacing,
+      pinnedByUser: rec.pinnedByUser,
+      motion: serializeWhaleMotion(res.motion, now()),
+    }
+  }
 
   const toPublicEntity = (w: LiveWhale): WhaleEntity => (w.kind === 'request'
     ? {
@@ -337,6 +505,7 @@ export function createWhaleLifecycle(options: {
   const startDive = (w: LiveWhale, celebratory: boolean, playSound: boolean) => {
     if (disposed || !whales.has(w.key)) return
     clearTimer(w)
+    w.motion = null
     w.phase = 'diving'
     if (w.kind !== 'request' && w.pettedOnExit) {
       spawnRipple('happy-dive', w.slot.x, w.slot.y)
@@ -356,8 +525,10 @@ export function createWhaleLifecycle(options: {
         if (w.kind === 'request') scheduleRefill()
         else if (w.kind === 'visitor') syncVisitorSchedule(lastSync)
       }
+      persistNow()
       publish()
     }, t.diveDurationMs)
+    persistNow()
     publish()
   }
 
@@ -368,6 +539,7 @@ export function createWhaleLifecycle(options: {
   ) => {
     if (isExiting(w.phase)) return
     clearTimer(w)
+    w.motion = null
     w.phase = phase
     const holdMs = phase === 'feedback-external'
       ? t.externalHoldMs
@@ -378,6 +550,7 @@ export function createWhaleLifecycle(options: {
       w.timer = undefined
       startDive(w, phase !== 'feedback-external', playSound)
     }, holdMs)
+    persistNow()
   }
 
   const spawnPlayfulWhale = (kind: 'visitor' | 'phrases', key: string, slot: WhaleSlot, scale: number, spacing: number) => {
@@ -392,6 +565,7 @@ export function createWhaleLifecycle(options: {
       emergedAt: now(),
       pinnedByUser: false,
       tapTick: 0,
+      motion: null,
       petCount: 0,
       patCount: 0,
       interactionTick: 0,
@@ -410,6 +584,30 @@ export function createWhaleLifecycle(options: {
     onSound?.('emerge')
   }
 
+  const restorePlayfulWhale = (
+    rec: PersistedPlayfulWhale,
+    resolved: ReturnType<typeof resolveRestoredPlacement>,
+  ) => {
+    const entity: LivePlayfulWhale = {
+      kind: rec.kind,
+      key: rec.key,
+      phase: 'floating',
+      slot: resolved.slot,
+      scale: resolved.scale,
+      spacing: resolved.spacing,
+      emergedAt: rec.emergedAt,
+      pinnedByUser: resolved.pinnedByUser,
+      tapTick: 0,
+      motion: resolved.motion,
+      petCount: rec.petCount,
+      patCount: rec.patCount,
+      interactionTick: 0,
+      lastInteraction: rec.lastInteraction,
+      pettedOnExit: false,
+    }
+    whales.set(entity.key, entity)
+  }
+
   const syncVisitorSchedule = (params: SyncInput): boolean => {
     if (disposed) return false
     const { prefs, geom } = params
@@ -418,6 +616,7 @@ export function createWhaleLifecycle(options: {
     const switchedOff = cadence === 'off' && lastCadence !== 'off'
     lastCadence = cadence
     const surfaceReady = params.surfaceReady !== false
+    const conversationActive = params.conversationActive ?? surfaceReady
     const cap = effectiveMaxVisible(prefs.maxVisible, geom)
     const requests = liveRequestCount()
     const visitors = [...whales.values()].filter((w): w is LivePlayfulWhale => w.kind === 'visitor')
@@ -432,6 +631,7 @@ export function createWhaleLifecycle(options: {
       clearVisitorTimer()
       visitorDue = false
       visitorSummoned = false
+      pendingVisitors.length = 0
       return diveVisitors(liveVisitors)
     }
 
@@ -442,6 +642,40 @@ export function createWhaleLifecycle(options: {
     let changed = liveVisitors.length > keepLimit && diveVisitors(liveVisitors.slice(keepLimit).reverse())
 
     let visitorCount = visitors.length
+    if (conversationActive && pendingVisitors.length > 0) {
+      const queued = pendingVisitors.splice(0, pendingVisitors.length)
+      const room = Math.max(0, keepLimit - visitorCount)
+      const eligible = queued.filter(v => !whales.has(v.key)).slice(0, room)
+      if (eligible.length > 0) {
+        const occupied = [...whales.values()].map(toAnchor)
+        const resolved = new Map<string, ReturnType<typeof resolveRestoredPlacement>>()
+        for (const rec of eligible) {
+          if (!(prefs.dragOverridesZone && rec.pinnedByUser)) continue
+          const placed = resolveRestoredPlacement(rec, geom, occupied, prefs)
+          resolved.set(rec.key, placed)
+          occupied.push({ x: placed.slot.x, y: placed.slot.y, spacing: placed.spacing })
+        }
+        for (const rec of eligible) {
+          if (resolved.has(rec.key)) continue
+          const placed = resolveRestoredPlacement(rec, geom, occupied, prefs)
+          resolved.set(rec.key, placed)
+          occupied.push({ x: placed.slot.x, y: placed.slot.y, spacing: placed.spacing })
+        }
+        for (const rec of eligible) {
+          const placed = resolved.get(rec.key)!
+          restorePlayfulWhale(rec, placed)
+          visitorCount += 1
+          changed = true
+        }
+      }
+    }
+
+    if (!conversationActive && pendingVisitors.length > 0) {
+      clearVisitorTimer()
+      visitorDue = false
+      return changed
+    }
+
     if (visitorCount >= keepLimit) {
       clearVisitorTimer()
       visitorDue = false
@@ -487,7 +721,7 @@ export function createWhaleLifecycle(options: {
         visitorScheduledCadence = null
         if (disposed || !lastSync || lastSync.prefs.casualVisit === 'off') return
         visitorDue = true
-        if (syncVisitorSchedule(lastSync)) publish()
+        if (syncVisitorSchedule(lastSync)) { persistNow(); publish() }
       }, delay)
     }
     return changed
@@ -496,6 +730,8 @@ export function createWhaleLifecycle(options: {
   const reconcile = (params: SyncInput, isInitialBatch: boolean) => {
     if (disposed) return
     const { feed, prefs, geom, currentSessionId } = params
+    const conversationActive = params.conversationActive ?? (params.surfaceReady !== false)
+    const phrasesConnected = params.phrasesConnected ?? (params.phrasesEnabled !== undefined)
     const byKey = new Map<string, ActivityRow>()
     const eligible: ActivityRow[] = []
     for (const row of feed?.rows ?? []) {
@@ -505,30 +741,56 @@ export function createWhaleLifecycle(options: {
       }
     }
 
-    for (const key of [...dismissed]) {
-      const r = byKey.get(key)
-      if (!r || !isEligible(r, prefs.onlyOtherSessions, currentSessionId) || r.item.receipt) dismissed.delete(key)
+    if (feed !== null) {
+      if (firstFeedAt === null) firstFeedAt = now()
+      for (const key of [...pendingDismissed]) {
+        const r = byKey.get(key)
+        if (!r) continue
+        pendingDismissed.delete(key)
+        if (isEligible(r, prefs.onlyOtherSessions, currentSessionId) && !r.item.receipt) dismissed.add(key)
+      }
+      for (const key of [...pendingRequests.keys()]) {
+        const r = byKey.get(key)
+        if (r?.item.receipt) pendingRequests.delete(key)
+      }
+      if (now() - firstFeedAt >= requestGraceMs) {
+        pendingDismissed.clear()
+        for (const [key, entry] of [...pendingRequests]) {
+          if (entry.fromStorage && !byKey.has(key)) pendingRequests.delete(key)
+        }
+      }
+      for (const key of [...dismissed]) {
+        const r = byKey.get(key)
+        if (!r || !isEligible(r, prefs.onlyOtherSessions, currentSessionId) || r.item.receipt) {
+          dismissed.delete(key)
+          if (!r || r.item.receipt) pendingRequests.delete(key)
+        }
+      }
     }
 
     for (const w of [...whales.values()]) {
       if (w.kind !== 'request' || isExiting(w.phase)) continue
       const latest = byKey.get(w.key)
       if (!latest) {
+        pendingRequests.delete(w.key)
         const recentlyActive = w.interactedViaPond && (now() - w.lastActiveAt) <= 2500
         beginExit(w, w.hadActiveDialog || w.phase === 'active' || recentlyActive ? 'feedback-ok' : 'feedback-external',
           w.hadActiveDialog || w.phase === 'active' || recentlyActive)
         continue
       }
       w.row = latest
-      if (latest.item.receipt === 'success') { beginExit(w, 'feedback-ok', true); continue }
-      if (latest.item.receipt === 'error') { beginExit(w, 'feedback-reject', true); continue }
+      if (latest.item.receipt === 'success') { pendingRequests.delete(w.key); beginExit(w, 'feedback-ok', true); continue }
+      if (latest.item.receipt === 'error') { pendingRequests.delete(w.key); beginExit(w, 'feedback-reject', true); continue }
       if (!isEligible(latest, prefs.onlyOtherSessions, currentSessionId) || latest.item.interactive !== true) {
+        if (latest.item.interactive === true && !latest.item.receipt) stashRequest(w)
+        else pendingRequests.delete(w.key)
         beginExit(w, 'feedback-external', false)
         continue
       }
       if (latest.item.active === true) {
         w.hadActiveDialog = true
         w.lastActiveAt = now()
+        w.motion = null
         if (w.phase === 'emerging' || w.phase === 'floating') { clearTimer(w); w.phase = 'active' }
       } else if (w.phase === 'active') {
         w.phase = 'floating'
@@ -546,6 +808,7 @@ export function createWhaleLifecycle(options: {
       for (const w of liveRequests.reverse()) {
         if (excess <= 0) break
         if (w.phase === 'active') continue
+        stashRequest(w)
         beginExit(w, 'feedback-external', false)
         excess -= 1
       }
@@ -554,17 +817,64 @@ export function createWhaleLifecycle(options: {
     let spawned = false
     for (const row of waiting) {
       if (whales.has(row.key) || liveRequestCount() >= cap) continue
+      const remembered = pendingRequests.get(row.key)
+      if (remembered) pendingRequests.delete(row.key)
+      const active = row.item.active === true
+      const occupied = [...whales.values()].map(toAnchor)
+
+      if (remembered) {
+        const rec = remembered.record
+        const placed = remembered.fromStorage && !conversationActive
+          ? {
+              slot: rec.slot,
+              scale: prefs.sizeJitter ? clampJitter(rec.scale, WHALE_SIZE_JITTER) : 1,
+              spacing: prefs.sizeJitter ? clampJitter(rec.spacing, WHALE_SPACING_JITTER) : 1,
+              pinnedByUser: rec.pinnedByUser,
+              motion: rec.motion ?? null,
+            }
+          : resolveRestoredPlacement(rec, geom, occupied, prefs)
+        const silentRestore = remembered.fromStorage
+        const entity: LiveRequestWhale = {
+          kind: 'request',
+          key: row.key,
+          sourceId: row.sourceId,
+          row,
+          slot: placed.slot,
+          scale: placed.scale,
+          spacing: placed.spacing,
+          emergedAt: rec.emergedAt,
+          phase: active ? 'active' : silentRestore ? 'floating' : 'emerging',
+          pinnedByUser: placed.pinnedByUser,
+          interactedViaPond: rec.interactedViaPond,
+          hadActiveDialog: active,
+          lastActiveAt: active ? now() : -Infinity,
+          tapTick: 0,
+          motion: active ? null : placed.motion,
+        }
+        if (!active && !silentRestore) {
+          entity.timer = setTimeout(() => {
+            entity.timer = undefined
+            if (!disposed && whales.has(entity.key) && entity.phase === 'emerging') {
+              entity.phase = entity.row.item.active === true ? 'active' : 'floating'
+              publish()
+            }
+          }, t.emergeSettleMs)
+          spawnRipple('emerge', placed.slot.x, placed.slot.y)
+          spawned = true
+        }
+        whales.set(entity.key, entity)
+        continue
+      }
+
       const scale = prefs.sizeJitter ? rollScale() : 1
       const spacing = prefs.sizeJitter ? rollSpacing() : 1
-      const occupied = [...whales.values()].map(toAnchor)
       const slot = allocateWhaleSlot({ key: row.key, zone: prefs.zone, geom, occupied, pointer, recent: recentSpawns, spacing, random })
       recordSpawn(slot)
-      const active = row.item.active === true
       const entity: LiveRequestWhale = {
         kind: 'request',
         key: row.key, sourceId: row.sourceId, row, slot, scale, spacing, emergedAt: now(),
         phase: active ? 'active' : 'emerging', pinnedByUser: false, interactedViaPond: false,
-        hadActiveDialog: active, lastActiveAt: active ? now() : -Infinity, tapTick: 0,
+        hadActiveDialog: active, lastActiveAt: active ? now() : -Infinity, tapTick: 0, motion: null,
       }
       if (!active) {
         entity.timer = setTimeout(() => {
@@ -583,7 +893,15 @@ export function createWhaleLifecycle(options: {
 
     syncVisitorSchedule(params)
 
-    if (params.phrasesEnabled === false) {
+    if (params.phrasesEnabled === true && conversationActive && pendingPhrases !== null) {
+      const rec = pendingPhrases
+      pendingPhrases = null
+      if (!whales.has(PHRASES_WHALE_KEY)) {
+        const placed = resolveRestoredPlacement(rec, geom, [...whales.values()].map(toAnchor), prefs)
+        restorePlayfulWhale(rec, placed)
+      }
+    } else if (params.phrasesEnabled === false) {
+      if (phrasesConnected) pendingPhrases = null
       const phrasesWhale = whales.get(PHRASES_WHALE_KEY)
       if (phrasesWhale && phrasesWhale.kind === 'phrases' && !isExiting(phrasesWhale.phase)) {
         phrasesWhale.pettedOnExit = false
@@ -592,7 +910,8 @@ export function createWhaleLifecycle(options: {
     }
 
     queuedCount = waiting.filter(r => { const w = whales.get(r.key); return !w || isExiting(w.phase) }).length
-    dismissedCount = dismissed.size
+    dismissedCount = feed !== null ? dismissed.size : 0
+    persistNow()
     publish()
   }
 
@@ -601,6 +920,16 @@ export function createWhaleLifecycle(options: {
     w.pettedOnExit = happy
     beginExit(w, happy ? 'feedback-petted' : 'feedback-external', true)
     publish()
+  }
+
+  const getOccupiedAnchors = (excludeKey?: string): WhaleAnchor[] => {
+    const selfSpacing = excludeKey ? whales.get(excludeKey)?.spacing ?? 1 : 1
+    const pts: WhaleAnchor[] = []
+    for (const w of whales.values()) {
+      if (w.key === excludeKey || w.phase === 'diving') continue
+      pts.push({ x: w.slot.x, y: w.slot.y, spacing: (selfSpacing + w.spacing) / 2 })
+    }
+    return pts
   }
 
   const isFixed = (w: LiveWhale, override: boolean) => w.phase === 'active' || isExiting(w.phase) || (override && w.pinnedByUser)
@@ -622,6 +951,7 @@ export function createWhaleLifecycle(options: {
         for (const w of whales.values()) {
           if (isFixed(w, override)) continue
           w.pinnedByUser = false
+          w.motion = null
           if (overrideTurnedOff && !zoneChanged) {
             if (!isAllowedRestPoint(w.slot, params.geom, occupied, params.prefs.zone, false, w.spacing)) {
               const prev = w.slot
@@ -649,8 +979,9 @@ export function createWhaleLifecycle(options: {
       if (disposed || whales.size === 0) return
       const occupied = [...whales.values()].filter(w => isFixed(w, dragOverridesZone)).map(toAnchor)
       let changed = false
+      let slotUpdated = false
       for (const w of whales.values()) {
-        if (w.phase === 'active' || isExiting(w.phase)) continue
+        if (w.phase === 'active' || isExiting(w.phase) || w.motion !== null) continue
         const prev = w.slot
         const pinnedFree = dragOverridesZone && w.pinnedByUser
         const next = pinnedFree
@@ -661,12 +992,15 @@ export function createWhaleLifecycle(options: {
         if (next.x !== prev.x || next.y !== prev.y || next.facing !== prev.facing) {
           w.slot = next
           changed = true
+          slotUpdated = true
           if (Math.hypot(next.x - prev.x, next.y - prev.y) >= 24) spawnRipple('wake', prev.x, prev.y)
         } else if (!pinnedFree && next.offsetX !== prev.offsetX) {
           w.slot = next
+          slotUpdated = true
         }
         if (!pinnedFree) occupied.push(toAnchor(w))
       }
+      if (slotUpdated) persistNow()
       if (changed) publish()
     },
     moveWhale(key, pt, geom, emitWake, dragOverridesZone = lastSync?.prefs.dragOverridesZone ?? false) {
@@ -674,23 +1008,47 @@ export function createWhaleLifecycle(options: {
       if (disposed || !w || isExiting(w.phase)) return
       w.slot = toSlot(pt.x, pt.y, geom, dragOverridesZone)
       w.pinnedByUser = true
+      w.motion = null
       if (emitWake) spawnRipple('wake', w.slot.x, w.slot.y)
+      persistNow()
       publish()
+    },
+    setWhaleMotion(key, motion) {
+      const w = whales.get(key)
+      if (disposed || !w || isExiting(w.phase) || w.phase === 'active') return
+      w.motion = motion
+      persistNow()
+    },
+    peekWhaleMotion(key) {
+      const w = whales.get(key)
+      return !disposed && w && !isExiting(w.phase) && w.phase !== 'active' ? w.motion : null
+    },
+    takeWhaleMotion(key, geom, zone, override, nowPerfMs = typeof performance !== 'undefined' ? performance.now() : 0, reducedMotion = isReducedMotion()) {
+      const w = whales.get(key)
+      if (disposed || !w || !w.motion || isExiting(w.phase) || w.phase === 'active') return null
+      const res = restoreWhaleMotion(
+        w.motion, geom, getOccupiedAnchors(key), nowPerfMs, Math.max(0, now() - w.motion.savedAt), zone, override, reducedMotion,
+      )
+      if (!res.motion) {
+        w.motion = null
+        if (res.finalPoint) {
+          w.slot = toSlot(res.finalPoint.x, res.finalPoint.y, geom, override)
+          w.pinnedByUser = true
+        }
+        persistNow()
+        publish()
+        return null
+      }
+      w.motion = serializeWhaleMotion(res.motion, now())
+      persistNow()
+      return res.motion
     },
     emitWake(pt) {
       if (disposed) return
       spawnRipple('wake', Math.round(pt.x), Math.round(pt.y))
       publish()
     },
-    occupiedAnchors(excludeKey) {
-      const selfSpacing = excludeKey ? whales.get(excludeKey)?.spacing ?? 1 : 1
-      const pts: WhaleAnchor[] = []
-      for (const w of whales.values()) {
-        if (w.key === excludeKey || w.phase === 'diving') continue
-        pts.push({ x: w.slot.x, y: w.slot.y, spacing: (selfSpacing + w.spacing) / 2 })
-      }
-      return pts
-    },
+    occupiedAnchors: getOccupiedAnchors,
     hoverWhale(key) {
       const w = whales.get(key)
       if (disposed || !w || isExiting(w.phase) || w.phase === 'active') return
@@ -718,6 +1076,7 @@ export function createWhaleLifecycle(options: {
       if (w.row.item.ariaHasPopup === 'dialog') { w.hadActiveDialog = true; w.lastActiveAt = now() }
       spawnRipple('tap', w.slot.x, w.slot.y)
       onSound?.('tap')
+      persistNow()
       publish()
       return w.row
     },
@@ -735,6 +1094,7 @@ export function createWhaleLifecycle(options: {
       w.lastInteraction = 'pet'
       spawnRipple('pet', w.slot.x, w.slot.y)
       onSound?.('pet')
+      persistNow()
       publish()
       return true
     },
@@ -747,6 +1107,7 @@ export function createWhaleLifecycle(options: {
       w.lastInteraction = 'pat'
       spawnRipple('pat', w.slot.x, w.slot.y)
       onSound?.('pat')
+      persistNow()
       publish()
       return true
     },
@@ -758,10 +1119,11 @@ export function createWhaleLifecycle(options: {
     summonVisitor() {
       if (disposed) return
       visitorSummoned = true
-      if (lastSync && syncVisitorSchedule(lastSync)) publish()
+      if (lastSync && syncVisitorSchedule(lastSync)) { persistNow(); publish() }
     },
     summonPhrases(hint) {
       if (disposed || !lastSync || lastSync.phrasesEnabled === false || lastSync.surfaceReady === false) return
+      pendingPhrases = null
       const existing = whales.get(PHRASES_WHALE_KEY)
       if (existing) {
         if (!isExiting(existing.phase)) {
@@ -780,22 +1142,26 @@ export function createWhaleLifecycle(options: {
         ? findReturnTarget(hint, geom, occupied, prefs.zone, false, spacing)
         : allocateWhaleSlot({ key: PHRASES_WHALE_KEY, zone: prefs.zone, geom, occupied, pointer, recent: recentSpawns, spacing, random })
       spawnPlayfulWhale('phrases', PHRASES_WHALE_KEY, slot, scale, spacing)
+      persistNow()
       publish()
     },
     dismissWhale(key) {
       const w = whales.get(key)
       if (disposed || !w || isExiting(w.phase)) return
       if (w.kind !== 'request') { exitPlayful(w); return }
+      stashRequest(w)
       dismissed.add(key)
+      pendingDismissed.delete(key)
       dismissedCount = dismissed.size
       startDive(w, false, true)
     },
     recallDismissed() {
-      if (disposed || dismissed.size === 0) return
+      if (disposed || (dismissed.size === 0 && pendingDismissed.size === 0)) return
       dismissed.clear()
+      pendingDismissed.clear()
       dismissedCount = 0
       if (lastSync) reconcile(lastSync, false)
-      else publish()
+      else { persistNow(); publish() }
     },
     dispose() {
       if (disposed) return
@@ -809,6 +1175,10 @@ export function createWhaleLifecycle(options: {
       ripples.length = 0
       recentSpawns.length = 0
       dismissed.clear()
+      pendingVisitors.length = 0
+      pendingPhrases = null
+      pendingRequests.clear()
+      pendingDismissed.clear()
       listeners.clear()
     },
   }

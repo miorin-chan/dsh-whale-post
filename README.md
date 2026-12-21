@@ -59,7 +59,9 @@ or cancelling the underlying request—it remains waiting in Activity hub and ca
 
 - Pure client-side presentation layer; never modifies DSH core or collector state directly.
 - Auto-hides while viewing Settings or Plugins pages and respects `prefers-reduced-motion`.
-- Preferences and custom imported images are stored per-browser in `localStorage`.
+- Preferences, custom imported images, and active whale positions, physical properties (scale, personal spacing,
+  and in-flight motion), and interaction states are stored per-browser in `localStorage`
+  so they survive reloading or reopening sessions.
 
 ## Screenshots
 

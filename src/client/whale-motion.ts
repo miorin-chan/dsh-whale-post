@@ -4,6 +4,7 @@ import {
   dragBounds, findReturnTarget, isAllowedRestPoint, sameGeometry,
   type Point, type PondGeometry, type WhaleAnchor,
 } from './pond-layout.js'
+import type { PersistedWhaleMotion } from './pond-storage.js'
 import type { WaterZone } from './preferences.js'
 
 export type MotionPhase = 'dragging' | 'coasting' | 'swimming'
@@ -70,8 +71,11 @@ const LIFT_ZETA = 0.56
 const MAX_RELEASE_SPEED = 1050
 const WATER_DRAG_SAFE = 5.8
 const WATER_DRAG_SHALLOW = 7.6
+const MAX_MOTION_CATCHUP_MS = 6000
+const CATCHUP_STEP_MS = 16
 
 const clamp = (v: number, min: number, max: number) => (max < min ? min : Math.max(min, Math.min(max, v)))
+const round3 = (v: number) => Math.round(v * 1000) / 1000
 
 export function createDragMotion(origin: Point, target: Point, nowMs: number): WhaleMotionState {
   return {
@@ -404,4 +408,151 @@ export function stepWhaleMotion(
     phaseChanged: state.phase !== prevPhase,
     facingChanged: state.facing !== prevFacing,
   }
+}
+
+export function serializeWhaleMotion(state: WhaleMotionState, savedAtMs: number): PersistedWhaleMotion | null {
+  if (state.phase === 'dragging') return null
+  if (state.phase === 'swimming' && !state.swim) return null
+  const swim = state.phase === 'swimming' && state.swim
+    ? {
+        sx: round3(state.swim.sx),
+        sy: round3(state.swim.sy),
+        tx: round3(state.swim.tx),
+        ty: round3(state.swim.ty),
+        m0x: round3(state.swim.m0x),
+        m0y: round3(state.swim.m0y),
+        pause: round3(state.swim.pause),
+        dur: round3(state.swim.dur),
+        cycles: state.swim.cycles,
+        amp: round3(state.swim.amp),
+        sideSign: state.swim.sideSign,
+        elapsed: round3(state.swim.elapsed),
+      }
+    : null
+  return {
+    phase: state.phase,
+    x: round3(state.x),
+    y: round3(state.y),
+    vx: round3(state.vx),
+    vy: round3(state.vy),
+    rot: round3(state.rot),
+    vrot: round3(state.vrot),
+    lift: round3(state.lift),
+    vlift: round3(state.vlift),
+    sx: round3(state.sx),
+    sy: round3(state.sy),
+    facing: state.facing,
+    coastElapsed: round3(state.coastElapsed),
+    swim,
+    savedAt: Math.max(0, Math.round(savedAtMs)),
+  }
+}
+
+/** Snapshot live motion for persistence without mutating an active drag state. */
+export function snapshotMotionForPersist(
+  state: WhaleMotionState,
+  geom: PondGeometry,
+  occupied: readonly WhaleAnchor[],
+  nowPerfMs: number,
+  savedAtMs: number,
+  zone?: WaterZone,
+  override = false,
+): PersistedWhaleMotion {
+  if (state.phase === 'dragging') {
+    const copy: WhaleMotionState = { ...state, swim: state.swim ? { ...state.swim } : null }
+    releaseDragMotion(copy, geom, occupied, nowPerfMs, zone, override)
+    return serializeWhaleMotion(copy, savedAtMs)!
+  }
+  if (state.phase === 'swimming' && !state.swim) {
+    const copy: WhaleMotionState = { ...state, swim: null }
+    startSwimPlan(copy, geom, occupied, false, zone, override)
+    return serializeWhaleMotion(copy, savedAtMs)!
+  }
+  return serializeWhaleMotion(state, savedAtMs)!
+}
+
+function settlePoint(pt: Point, geom: PondGeometry, occupied: readonly WhaleAnchor[], zone?: WaterZone, override = false): Point {
+  if (isAllowedRestPoint(pt, geom, occupied, zone, override)) return pt
+  const target = findReturnTarget(pt, geom, occupied, zone, override)
+  return { x: target.x, y: target.y }
+}
+
+/** Reconstruct persisted motion and advance it by real elapsed time (settling cleanly if finished). */
+export function restoreWhaleMotion(
+  persisted: PersistedWhaleMotion,
+  geom: PondGeometry,
+  occupied: readonly WhaleAnchor[],
+  nowPerfMs: number,
+  elapsedMs: number,
+  zone?: WaterZone,
+  override = false,
+  reducedMotion = false,
+): { readonly motion: WhaleMotionState | null; readonly finalPoint?: Point } {
+  const b = dragBounds(geom)
+  const x = clamp(persisted.x, b.left, b.right)
+  const y = clamp(persisted.y, b.top, b.bottom)
+
+  if (reducedMotion) {
+    return { motion: null, finalPoint: settlePoint({ x, y }, geom, occupied, zone, override) }
+  }
+
+  const state: WhaleMotionState = {
+    phase: persisted.phase,
+    x,
+    y,
+    tx: x,
+    ty: y,
+    vx: persisted.vx,
+    vy: persisted.vy,
+    pvx: 0,
+    pvy: 0,
+    lastPointerX: x,
+    lastPointerY: y,
+    lastInputTs: 0,
+    rot: persisted.rot,
+    vrot: persisted.vrot,
+    lift: persisted.lift,
+    vlift: persisted.vlift,
+    sx: persisted.sx,
+    sy: persisted.sy,
+    facing: persisted.facing,
+    lastStepTs: 0,
+    wakeAt: 0,
+    coastElapsed: persisted.coastElapsed,
+    swim: null,
+  }
+
+  if (persisted.phase === 'swimming' && persisted.swim) {
+    const target = { x: persisted.swim.tx, y: persisted.swim.ty }
+    if (isAllowedRestPoint(target, geom, occupied, zone, override)) {
+      if (persisted.swim.elapsed >= persisted.swim.pause + persisted.swim.dur) {
+        return { motion: null, finalPoint: target }
+      }
+      state.swim = { ...persisted.swim, geom, zone, override }
+    } else {
+      startSwimPlan(state, geom, occupied, false, zone, override)
+    }
+  }
+
+  const clampedElapsed = Math.min(Math.max(0, elapsedMs), MAX_MOTION_CATCHUP_MS)
+  let simTs = 0
+  let remaining = clampedElapsed
+  while (remaining > 0) {
+    const stepMs = Math.min(remaining, CATCHUP_STEP_MS)
+    simTs += stepMs
+    remaining -= stepMs
+    const res = stepWhaleMotion(state, simTs, geom, occupied, zone, override)
+    if (res.done) {
+      return { motion: null, finalPoint: res.finalPoint ?? { x: state.x, y: state.y } }
+    }
+  }
+
+  if (elapsedMs >= MAX_MOTION_CATCHUP_MS) {
+    return { motion: null, finalPoint: settlePoint({ x: state.x, y: state.y }, geom, occupied, zone, override) }
+  }
+
+  state.lastStepTs = nowPerfMs
+  state.wakeAt = nowPerfMs
+  state.lastInputTs = nowPerfMs
+  return { motion: state }
 }
