@@ -35,7 +35,7 @@ export interface CompatibleQuickPhrases {
   readonly composer: ReadableSource<ActiveComposerSnapshot>
   applyPhrase(phraseId: string): 'added' | 'noop'
   openManager(options?: { readonly start?: 'list' | 'add' }): void
-  registerPresenter(presenter: { readonly id: string; onSummon(): void }): () => void
+  registerPresenter(presenter: { readonly id: string; onSummon(): boolean | void }): () => void
 }
 
 export type PhrasesStatus = 'missing' | 'upgrade' | 'connected'
@@ -47,7 +47,7 @@ export interface PhrasesConnection {
 export interface PhrasesBridge {
   readonly connection: ReadableSource<PhrasesConnection>
   attach(candidate: unknown): () => void
-  onSummon(listener: () => void): () => void
+  onSummon(listener: () => boolean | void): () => void
   dispose(): void
 }
 
@@ -68,7 +68,7 @@ export function createPhrasesBridge(): PhrasesBridge {
   let disposed = false
   let unregisterPresenter: (() => void) | null = null
   const listeners = new Set<() => void>()
-  const summonListeners = new Set<() => void>()
+  const summonListeners = new Set<() => boolean | void>()
 
   const emit = (next: PhrasesConnection) => {
     if (state.status === next.status && state.service === next.service) return
@@ -82,7 +82,7 @@ export function createPhrasesBridge(): PhrasesBridge {
     try { fn?.() } catch {}
   }
 
-  const subscribeSet = (set: Set<() => void>) => (listener: () => void) => {
+  const subscribeSet = <F extends () => unknown>(set: Set<F>) => (listener: F) => {
     if (disposed) return () => {}
     set.add(listener)
     return () => { set.delete(listener) }
@@ -99,7 +99,10 @@ export function createPhrasesBridge(): PhrasesBridge {
         unregisterPresenter = candidate.registerPresenter({
           id: 'dsh-whale-post',
           onSummon() {
-            if (!disposed) for (const listener of [...summonListeners]) listener()
+            if (disposed || summonListeners.size === 0) return false
+            let handled = false
+            for (const listener of [...summonListeners]) if (listener() !== false) handled = true
+            return handled
           },
         })
         emit({ status: 'connected', service: candidate })

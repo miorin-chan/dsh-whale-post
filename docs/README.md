@@ -43,35 +43,37 @@
   跨标签监听 `storage` 事件。
   导入本机图片时校验白名单 MIME、文件大小与 SVG 安全规则（拒绝脚本与事件属性），保留动图 GIF 原帧，
   按需缩放静态大图，不上传网络。
-- **水面状态持久化（`pond-storage.ts`）**：使用版本化键 `dsh.whale-post.pond-state.v1` 保存全部非退场小鲸鱼的 `kind`、
-  `key`、`slot`（`x`、`y`、`offsetX`、`facing`）、`scale`、`spacing`、
-  `pinnedByUser` 与互动计数（`petCount`/`patCount` 或 `interactedViaPond`），以及 `recentSpawns` 与 `dismissed` 队列；
-  写入按序列化 JSON 去重并在空池时自动清理键，解析时严格校验版本、有限数值范围与唯一键。
-  启动恢复按真实对话页激活时机（`conversationActive`）水合自由冒头与常用附言小鲸鱼，
-  避免在插件/设置页拿非对话几何覆盖持久化坐标；中控台与常用附言异步连接前保留待恢复记录，
-  已解决请求不复活并在宽限期后清理；面板切换或 `pagehide` 卸载时，
+- **水面状态持久化（`pond-storage.ts`）**：
+  使用版本化键 `dsh.whale-post.pond-state.v1` 保存全部非退场小鲸鱼的 `kind`（仅 `'request' | 'visitor'`）、
+  `key`、`slot`（`x`、`y`、`offsetX`、`facing`）、`scale`、`spacing`、`pinnedByUser`、
+  主动召唤标记（`summoned`）与互动计数（`petCount`/`patCount` 或 `interactedViaPond`），
+  以及 `recentSpawns` 与 `dismissed` 队列；写入按序列化 JSON 去重并在空池时自动清理键，
+  解析时严格校验版本、有限数值范围与唯一键（旧版残余的 `kind: 'phrases'` 条目升级后静默跳过）。
+  启动恢复按真实对话页激活时机（`conversationActive`）水合普通小鲸鱼，避免在插件/设置页拿非对话几何覆盖持久化坐标；
+  中控台异步连接前保留待恢复请求，已解决请求不复活并在宽限期后清理；面板切换或 `pagehide` 卸载时，
   经 `projectedRestPoint` 将进行中的拖动/滑行/回游结算到安全落点并落盘。
-- **偶尔冒头与唯一自由冒头鲸鱼**：默认 `casualVisit = 'off'`、`singleVisitor = true`；
-  开启后在 `createWhaleLifecycle` 内维护自由冒头小鲸鱼（`kind: 'visitor'`）与随机计时器（`quick` 5–30 秒、
-  `short` 5–12 分钟、`medium` 12–30 分钟），不渲染待处理请求气泡或关闭按钮，不转发 `hub.activate`。
-  `singleVisitor = true` 时仅保留单只（`VISITOR_WHALE_KEY`），
-  通常不占用待处理 `maxVisible` 名额或浮标计数（仅 `maxVisible = 1` 时与待处理请求互斥让位），
-  潜下去后再开始下一轮计时；`singleVisitor = false` 时每次冒头分配独立键并持续计时冒出，
-  直至在场总数触及 `effectiveMaxVisible`（`unlimited` 档位实际封顶 `UNLIMITED_MAX_VISIBLE = 16`，
-  悬停或聚焦该档位通过 DSH 主题 token 提示展示文案），待处理请求优先占用名额，
-  重新开启 `singleVisitor` 或缩小上限时多余自由冒头小鲸鱼平静潜返。
-  仅在对话页可见且标签非隐藏时冒头；单击触发 `petWhale`（摸摸）、双击触发 `patWhale`（拍拍）、
-  右键触发 `dismissVisitor`（潜下去）；悬停静止约 2 秒且未操作时浮出单行提示。
-  详情页通过共享 `VisitorSignal` 提供行内「招呼一下」单次召唤按钮（即使周期设为 `off` 也能单次唤出）。
+- **单池容量与 4 级驱逐优先级**：
+  `createWhaleLifecycle` 与 `pond-storage.ts` 仅维护 `'request' | 'visitor'` 两种实体且完全不感知 Quick Phrases。
+  全池严格受 `liveRequests + liveVisitors <= effectiveMaxVisible`（`unlimited` 实际封顶
+  `UNLIMITED_MAX_VISIBLE = 16`）与普通小鲸鱼配额 `liveVisitors <= (singleVisitor ? 1 : cap)` 约束，
+  所有在场小鲸鱼按单一 4 级驱逐优先级排序：`0`（`casualVisit` 自动冒头）< `1`（待处理请求，
+  按 FIFO 队尾优先 `stashRequest` 暂退回队列）< `2`（用户主动召唤 `summoned: true`，
+  含「招呼一下」与常用附言发光圆角）< `∞`（展开弹窗中的请求 `phase === 'active'`）。
+  自动冒头永不挤人；请求补位只挤 `0` 级闲鱼、绝不反挤 `2` 级主动召唤；用户主动召唤调用统一 `summonVisitor(hint?)`——
+  若带 `hint` 且已有普通小鲸鱼停在目标落点 `MIN_WHALE_SPACING` 内则提升为 `summoned: true` 并泛涟漪，
+  否则按配额与优先级驱逐 1 只（普通鱼满额时先潜远处普通鱼，
+  总池满时将 FIFO 队尾非弹窗请求暂退回队列并即时更新浮标计数）后在 `hint` 附近破水，
+  任意小鲸鱼潜完离场均触发 `scheduleRefill()` + `syncVisitorSchedule()` 使暂退的请求自动按原位置补回；
+  关闭 `casualVisit` 仅清空 `0` 级自动闲鱼，单击 `petWhale`、双击 `patWhale`、右键统一走 `dismissWhale`。
 - **常用附言弱连接（`quickPhrases` v1）**：通过 `ctx.inject(['quickPhrases'], ...)` 弱连接 `@miorin/dsh-quick-phrases`，
   不在 `package.json` 声明静态依赖。
-  连接后调用 `registerPresenter` 接收发光圆角的唤出信号，直接经统一的 `createWhaleLifecycle.summonPhrases`
-  在角落附近安全水域生成一只 `kind: 'phrases'` 实体（`PHRASES_WHALE_KEY`），
-  完整复用普通小鲸鱼的自由拖动、水滑回游、随机缩放间距、单击摸摸、双击拍拍与右键开心潜返，
-  且独立于「偶尔冒头」和待处理上限（打字与发送均不退场，仅右键或关闭转交/清空附言时潜走）；
-  在 `PondOverlay` 的头顶气泡注册表 `WHALE_POPUPS` 中为 `'phrases'` 注册 `PhraseThoughtBubbles`，
-  与待处理预览（`.dwp-peek`）和透气提示（`.dwp-visitor-tip`）共用 `.dwp-popup` CSS 显隐过渡与阶段/运动抑制规则；
-  主体按钮阻止鼠标按下抢焦并支持拖动清焦，确保移开鼠标后泡泡即时平滑收起，
+  连接后调用 `registerPresenter` 接收发光圆角信号，
+  直接转发到 `lifecycle.summonVisitor(hint)` 并返回布尔结果（仅当全池被展开弹窗锁定时返回 `false`，
+  交由常用附言临时回落为独立圆泡）；
+  视图层在 `PondOverlay` 可见时订阅 `phrasesService.state` 派生 `activePhrasesService`（不订阅击键），
+  于 `WHALE_POPUPS.visitor` 中在启用转交且有附言时为**任意**普通小鲸鱼渲染 `PhraseThoughtBubbles`（与 `.dwp-peek`、
+  `.dwp-visitor-tip` 共用 `.dwp-popup` CSS 规则），
+  关闭转交或清空附言时在场小鲸鱼留在水面并无缝切回 2 秒 `.dwp-visitor-tip`；
   仅在悬停或键盘聚焦时订阅输入框状态并吐出最多 4 枚复用协议 `iconPaths` 的圆形图标泡泡，
   点击经 `applyPhrase` 破泡追加并触发轻拍反馈，按 `⌘Z` 撤销草稿后由 `appliedIds` 自然恢复。
 - **水滴音效**：基于标准 Web Audio API 实时合成 8 种轻音色（含摸摸、拍拍与开心潜返），首次用户手势时懒解锁，

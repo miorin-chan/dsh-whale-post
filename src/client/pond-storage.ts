@@ -22,7 +22,8 @@ export type PersistedWhale =
       readonly interactedViaPond: boolean
     })
   | (PersistedWhaleBase & {
-      readonly kind: 'visitor' | 'phrases'
+      readonly kind: 'visitor'
+      readonly summoned?: boolean
       readonly petCount: number
       readonly patCount: number
     })
@@ -40,7 +41,6 @@ export interface PondStateStore {
   clear(): boolean
 }
 
-const PHRASES_KEY = 'dsh-whale-post:phrases'
 const MAX_KEY_LEN = 256
 const MAX_ABS_COORD = 100_000
 
@@ -65,8 +65,7 @@ function parseSlot(raw: unknown): WhaleSlot | null {
 
 function parseWhale(raw: unknown): PersistedWhale | null {
   if (!isRecord(raw) || !isValidKey(raw.key) || typeof raw.pinnedByUser !== 'boolean') return null
-  if (raw.kind !== 'request' && raw.kind !== 'visitor' && raw.kind !== 'phrases') return null
-  if (raw.kind === 'phrases' && raw.key !== PHRASES_KEY) return null
+  if (raw.kind !== 'request' && raw.kind !== 'visitor') return null
   const slot = parseSlot(raw.slot)
   if (!slot || !isFiniteIn(raw.scale, 0.5, 2) || !isFiniteIn(raw.spacing, 0.5, 2)) return null
   const base: PersistedWhaleBase = {
@@ -81,8 +80,9 @@ function parseWhale(raw: unknown): PersistedWhale | null {
       ? { ...base, kind: 'request', interactedViaPond: raw.interactedViaPond }
       : null
   }
+  if (raw.summoned !== undefined && typeof raw.summoned !== 'boolean') return null
   return isNonNegInt(raw.petCount) && isNonNegInt(raw.patCount)
-    ? { ...base, kind: raw.kind, petCount: raw.petCount, patCount: raw.patCount }
+    ? { ...base, kind: 'visitor', ...(raw.summoned ? { summoned: true } : {}), petCount: raw.petCount, patCount: raw.patCount }
     : null
 }
 

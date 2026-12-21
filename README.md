@@ -26,10 +26,9 @@ Open the **Whale post** detail page in **Plugins** to customize:
   or **Dock** (bottom-right waterline, also avoiding a tall session panel).
   By default, manually dragged whales still obey the active water zone and glide aside when the session panel opens;
   enable the override switch to let dragged whales stay wherever you drop them.
-- **Simultaneous whales**: cap visible whales at `1`, `2`, `4` (default), `6`, `8`,
-  or `∞` (with a playful tooltip revealing its actual cap of `16`; choosing `1` also keeps casual visitors
-  from coexisting with pending requests, and numeric caps stay at `2` max on narrow viewports);
-  extra requests queue in FIFO order behind a bottom-right buoy.
+- **Simultaneous whales**: cap total visible whales (requests and normal whales alike) at `1`,
+  `2`, `4` (default), `6`, `8`, or `∞` (with a playful tooltip revealing its actual cap of `16`;
+  numeric caps stay at `2` max on narrow viewports); extra requests queue in FIFO order behind a bottom-right buoy.
 - **Waterdrop sound**: synthesized Web Audio cues on breach, tap, dive, and Inbox Zero (on by default,
   with an inline **Test** button).
 - **Subtle size variation** (off by default): vary each surfacing whale’s size (`±18%`)
@@ -42,14 +41,17 @@ Open the **Whale post** detail page in **Plugins** to customize:
   click to pet, double-click to pat (distinct reactions), and right-click to dive—if interacted with first,
   it dives away visibly happier; hovering still for ~2 seconds shows a minimal one-line hint.
 - **Single visiting whale** (on by default, directly below **Occasional visits**):
-  keeps at most one casual whale above the surface at once; turn it off to let casual whales keep surfacing
+  keeps at most one normal whale above the surface at once; turn it off to let normal whales keep surfacing
   until reaching the simultaneous cap.
-- **On-duty quick-phrases whale** (optional companion with `@miorin/dsh-quick-phrases`):
+- **Quick phrases companion** (optional with `@miorin/dsh-quick-phrases`):
   when **Quick phrases** is enabled with Whale post handoff turned on,
-  grazing the glowing upper-right composer corner summons a regular free-roaming whale near the corner—fully draggable,
-  pettable, and pattable just like any other whale in the pond, staying on duty across typing
-  and sending until you right-click her to dive; the only difference is that hovering
-  over her blooms your remaining 1–4 circular icon bubbles to pop onto the end of your draft without stealing focus.
+  grazing the glowing upper-right composer corner summons a normal whale right beside the corner
+  under the exact same simultaneous cap and single-whale rules—if normal whales are already at quota,
+  one distant whale dives first; if the pond is filled with pending requests,
+  the lowest-priority tail request steps back into the FIFO queue
+  and automatically returns once you right-click the summoned whale away.
+  Hovering any normal whale on screen blooms your remaining 1–4 circular icon bubbles to pop onto the end
+  of your draft without stealing focus.
 
 Drag any whale (> 6 px) to nudge it across the surface.
 Right-click a pending request whale or click its hover close dot to let it dive for now without rejecting

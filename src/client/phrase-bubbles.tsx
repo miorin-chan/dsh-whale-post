@@ -1,4 +1,4 @@
-/** Hover/focus popup for `kind: 'phrases'` whales: 1–4 circular icon bubbles with thought dots. */
+/** Hover/focus popup for normal (`visitor`) whales when Quick Phrases handoff is active: 1–4 circular icon bubbles. */
 
 import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
 import { Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'

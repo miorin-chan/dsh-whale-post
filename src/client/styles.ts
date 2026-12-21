@@ -223,7 +223,7 @@ ${POPUP_OPEN} .dwp-badge-idle { opacity: 0; }
 .dwp-whale[data-coasting="true"] .dwp-dismiss,
 .dwp-whale[data-swimming="true"] .dwp-dismiss { opacity: 0 !important; pointer-events: none !important; }
 
-/* Shared whale popup base: .dwp-peek (request), .dwp-visitor-tip (visitor), .dwp-phrase-bubbles (phrases) */
+/* Shared whale popup base: .dwp-peek (request), .dwp-visitor-tip / .dwp-phrase-bubbles (visitor) */
 .dwp-popup {
   position: absolute; left: 50%; bottom: calc(100% + var(--dwp-popup-gap, 12px) + var(--dwp-head-rise, 0px));
   transform: translateX(calc(-50% + var(--dwp-peek-shift, 0px))) translateY(4px) scale(0.96);

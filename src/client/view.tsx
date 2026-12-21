@@ -23,11 +23,11 @@ import { OVERLAY_STYLES } from './styles.js'
 import { createEyeBlinkController, type EyeBlinkController } from './whale-blink.js'
 import {
   createWhaleLifecycle,
-  type PlayfulWhaleEntity,
   type PondRipple,
   type RequestWhaleEntity,
   type VisitorInteractionKind,
   type VisitorSignal,
+  type VisitorWhaleEntity,
   type WhaleEntity,
   type WhaleLifecycleController,
   type WhalePhase,
@@ -102,7 +102,7 @@ function WaterRippleLayer({ ripples }: { readonly ripples: readonly PondRipple[]
 }
 
 function VisitorInteractionOverlay({ whale, facing, burst }: {
-  readonly whale: PlayfulWhaleEntity
+  readonly whale: VisitorWhaleEntity
   readonly facing: 'left' | 'right'
   readonly burst: { readonly tick: number; readonly kind: VisitorInteractionKind } | null
 }) {
@@ -244,24 +244,23 @@ const WHALE_POPUPS: {
       </div>
     )
   },
-  visitor({ whale, headRise, bubbleStyle, t }) {
+  visitor({ whale, headRise, bubbleStyle, active, phrasesService, lifecycle, t }) {
+    if (phrasesService) {
+      return (
+        <PhraseThoughtBubbles
+          service={phrasesService}
+          active={active}
+          below={whale.slot.y < 128 + Math.max(0, headRise)}
+          style={bubbleStyle}
+          onApplied={() => lifecycle.tapWhale(whale.key)}
+          t={t}
+        />
+      )
+    }
     return (
       <div className="dwp-popup dwp-visitor-tip" role="tooltip" data-below={whale.slot.y < 120 + Math.max(0, headRise) || undefined} style={bubbleStyle}>
         {t('visitorHoverHint')}
       </div>
-    )
-  },
-  phrases({ whale, headRise, bubbleStyle, active, phrasesService, lifecycle, t }) {
-    if (!phrasesService) return null
-    return (
-      <PhraseThoughtBubbles
-        service={phrasesService}
-        active={active}
-        below={whale.slot.y < 128 + Math.max(0, headRise)}
-        style={bubbleStyle}
-        onApplied={() => lifecycle.tapWhale(whale.key)}
-        t={t}
-      />
     )
   },
 }
@@ -324,8 +323,10 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, phrasesService, t, onActiv
   const clearIdleHintTimer = () => {
     if (idleHintTimerRef.current !== null) { clearTimeout(idleHintTimerRef.current); idleHintTimerRef.current = null }
   }
+  const isVisitor = whale.kind === 'visitor'
+  const hasIdleHint = isVisitor && !phrasesService
   const armIdleHint = () => {
-    if (whale.kind !== 'visitor' || actedDuringHoverRef.current || motionRef.current !== 'idle') return
+    if (!hasIdleHint || actedDuringHoverRef.current || motionRef.current !== 'idle') return
     if (whale.phase === 'diving' || whale.phase.startsWith('feedback-')) return
     clearIdleHintTimer()
     idleHintTimerRef.current = setTimeout(() => {
@@ -610,9 +611,7 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, phrasesService, t, onActiv
   }
 
   const facing = swimFacing ?? whale.slot.facing
-  const isPlayful = whale.kind !== 'request'
-  const isVisitor = whale.kind === 'visitor'
-  const playfulInteracted = isPlayful && (whale.petCount + whale.patCount) > 0
+  const visitorInteracted = isVisitor && (whale.petCount + whale.patCount) > 0
   const reqItem = whale.kind === 'request' ? whale.row.item : null
   const peekShift = Math.max(0, 140 - whale.slot.x) - Math.max(0, (whale.slot.x + 140) - geom.width)
   const scaleDelta = whale.scale - 1
@@ -629,7 +628,7 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, phrasesService, t, onActiv
     : undefined
   const ariaLabel = reqItem
     ? [`${reqItem.kindLabel}: ${reqItem.title || t('pendingFallback')}`, reqItem.subtitle ? `${t('fromSession')} ${reqItem.subtitle}` : ''].filter(Boolean).join(', ')
-    : whale.kind === 'phrases' ? t('shoreWhaleAria') : t('visitorAriaLabel')
+    : phrasesService ? t('shoreWhaleAria') : t('visitorAriaLabel')
 
   return (
     <div
@@ -639,11 +638,11 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, phrasesService, t, onActiv
       data-whale-kind={whale.kind}
       data-phase={whale.phase}
       data-facing={facing}
-      data-petted={playfulInteracted || undefined}
-      data-pet-count={isPlayful ? whale.petCount : undefined}
-      data-pat-count={isPlayful ? whale.patCount : undefined}
-      data-petted-exit={(isPlayful && whale.pettedOnExit) || undefined}
-      data-idle-hint={(isVisitor && showIdleHint) || undefined}
+      data-petted={visitorInteracted || undefined}
+      data-pet-count={isVisitor ? whale.petCount : undefined}
+      data-pat-count={isVisitor ? whale.patCount : undefined}
+      data-petted-exit={(isVisitor && whale.pettedOnExit) || undefined}
+      data-idle-hint={(hasIdleHint && showIdleHint) || undefined}
       data-hovered={hovered || undefined}
       data-focused={focused || undefined}
       data-dragging={motion === 'dragging' || undefined}
@@ -654,14 +653,14 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, phrasesService, t, onActiv
         releasePointerRef.current = null
         setHovered(true)
         if (motionRef.current === 'idle') lifecycle.hoverWhale(whale.key)
-        if (isVisitor) {
+        if (hasIdleHint) {
           actedDuringHoverRef.current = false
           hoverStillRef.current = { x: e.clientX, y: e.clientY }
           armIdleHint()
         }
       }}
       onPointerMove={(e) => {
-        if (!isVisitor || actedDuringHoverRef.current || idleHintVisibleRef.current || motionRef.current !== 'idle') return
+        if (!hasIdleHint || actedDuringHoverRef.current || idleHintVisibleRef.current || motionRef.current !== 'idle') return
         const prev = hoverStillRef.current
         if (!prev || Math.hypot(e.clientX - prev.x, e.clientY - prev.y) >= HOVER_STILL_PX) {
           hoverStillRef.current = { x: e.clientX, y: e.clientY }
@@ -678,7 +677,7 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, phrasesService, t, onActiv
       }}
       onFocus={() => {
         setFocused(true)
-        if (isVisitor) {
+        if (hasIdleHint) {
           actedDuringHoverRef.current = false
           armIdleHint()
         }
@@ -691,14 +690,12 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, phrasesService, t, onActiv
       }}
       onContextMenu={(e) => {
         e.preventDefault()
-        if (isPlayful) {
+        if (isVisitor) {
           if (motionRef.current !== 'idle') return
           markHoverActed()
           clearPendingLeftPet()
-          lifecycle.dismissVisitor(whale.key)
-        } else {
-          lifecycle.dismissWhale(whale.key)
         }
+        lifecycle.dismissWhale(whale.key)
       }}
     >
       <button
@@ -712,11 +709,11 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, phrasesService, t, onActiv
         onMouseDown={e => e.preventDefault()}
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') keyboard.current = true
-          else if (isPlayful && (e.key === 'Escape' || e.key === 'Delete' || e.key === 'Backspace')) {
+          else if (isVisitor && (e.key === 'Escape' || e.key === 'Delete' || e.key === 'Backspace')) {
             e.preventDefault()
             markHoverActed()
             clearPendingLeftPet()
-            lifecycle.dismissVisitor(whale.key)
+            lifecycle.dismissWhale(whale.key)
           }
         }}
         onPointerDown={(e) => {
@@ -777,7 +774,7 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, phrasesService, t, onActiv
           if (skipClick.current) { skipClick.current = false; return }
           const fromKeyboard = keyboard.current || (e.clientX === 0 && e.clientY === 0)
           keyboard.current = false
-          if (isPlayful) {
+          if (isVisitor) {
             markHoverActed()
             if (fromKeyboard) {
               clearPendingLeftPet()
@@ -801,7 +798,7 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, phrasesService, t, onActiv
           onActivate(whale, e.currentTarget, e.nativeEvent, fromKeyboard)
         }}
         onDoubleClick={(e) => {
-          if (!isPlayful || motionRef.current !== 'idle') return
+          if (!isVisitor || motionRef.current !== 'idle') return
           e.preventDefault()
           markHoverActed()
           clearPendingLeftPet()
@@ -865,7 +862,7 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, phrasesService, t, onActiv
 
       {renderWhalePopup({ whale, headRise, bubbleStyle, active: hovered || focused, phrasesService, lifecycle, t })}
 
-      {!isPlayful && (
+      {!isVisitor && (
         <button
           type="button"
           className="dwp-dismiss"
@@ -937,6 +934,13 @@ export function PondOverlay({ ctx, bridge, phrasesBridge, prefsStore, pondStorag
   const visible = inConversation && (!!hub || visitorActiveWhenNoHub)
   const prefs = useSyncExternalStore(visible ? prefsStore.subscribe : noSubscription,
     () => visible ? prefsStore.getSnapshot() : null)
+  const phrasesState = useSyncExternalStore(
+    visible && phrasesService ? phrasesService.state.subscribe : noSubscription,
+    () => (visible && phrasesService ? phrasesService.state.getSnapshot() : null),
+  )
+  const activePhrasesService = phrasesState && phrasesState.handoffEnabled && phrasesState.phrases.length > 0
+    ? phrasesService
+    : null
 
   const pond = useSyncExternalStore(visible ? lifecycle.subscribe : noSubscription, () => {
     if (!visible) return null
@@ -993,12 +997,6 @@ export function PondOverlay({ ctx, bridge, phrasesBridge, prefsStore, pondStorag
     let observedContent: Element | null = null
     let observedComposer: Element | null = null
 
-    const readPhrasesEnabled = () => {
-      if (!phrasesService) return false
-      const st = phrasesService.state.getSnapshot()
-      return st.handoffEnabled && st.phrases.length > 0
-    }
-
     const sync = (forceReady = false) => {
       queued = false
       if (!active || bridge.connection.getSnapshot().hub !== hub) return
@@ -1015,8 +1013,6 @@ export function PondOverlay({ ctx, bridge, phrasesBridge, prefsStore, pondStorag
         currentSessionId,
         surfaceReady,
         conversationActive: inConversation,
-        phrasesEnabled: readPhrasesEnabled(),
-        phrasesConnected: phrasesService !== null,
       })
       if (surfaceReady && visitorSignal.consume()) lifecycle.summonVisitor()
     }
@@ -1081,9 +1077,10 @@ export function PondOverlay({ ctx, bridge, phrasesBridge, prefsStore, pondStorag
     // While visible the React preference subscription already requests a sync.
     const stopPrefs = visible ? undefined : prefsStore.subscribe(schedule)
     const stopSummon = visitorSignal.subscribe(schedule)
-    const stopPhrasesState = phrasesService?.state.subscribe(schedule)
     const stopPhrasesSummon = phrasesBridge?.onSummon(() => {
-      if (!active || !inConversation || (typeof document !== 'undefined' && document.hidden) || !readPhrasesEnabled()) return
+      const phrasesSnap = phrasesService?.state.getSnapshot()
+      if (!active || !inConversation || (typeof document !== 'undefined' && document.hidden)
+        || !phrasesSnap?.handoffEnabled || phrasesSnap.phrases.length === 0) return false
       layoutDirty = true
       sync(true)
       const card = phrasesService?.composer.getSnapshot().cardElement
@@ -1092,7 +1089,7 @@ export function PondOverlay({ ctx, bridge, phrasesBridge, prefsStore, pondStorag
         const r = card.getBoundingClientRect()
         if (r.width >= 120 && r.height >= 24) hint = { x: r.right + 28, y: r.top - 22 }
       }
-      lifecycle.summonPhrases(hint)
+      return lifecycle.summonVisitor(hint)
     })
     const onPointer = (e: PointerEvent) => lifecycle.setPointer({ x: e.clientX, y: e.clientY })
     const onGesture = () => sound.unlock()
@@ -1111,7 +1108,6 @@ export function PondOverlay({ ctx, bridge, phrasesBridge, prefsStore, pondStorag
       stopSessions?.()
       stopPrefs?.()
       stopSummon()
-      stopPhrasesState?.()
       stopPhrasesSummon?.()
       window.removeEventListener('resize', updateGeom)
       window.removeEventListener('pointermove', onPointer)
@@ -1182,7 +1178,7 @@ export function PondOverlay({ ctx, bridge, phrasesBridge, prefsStore, pondStorag
           prefs={prefs}
           geom={geom}
           lifecycle={lifecycle}
-          phrasesService={phrasesService}
+          phrasesService={activePhrasesService}
           t={t}
           onActivate={handleActivate}
           onRefreshGeom={() => refreshGeomRef.current()}

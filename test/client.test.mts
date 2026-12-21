@@ -1193,7 +1193,7 @@ test('casual visitor lifecycle schedules random visits, enforces click guard, di
   test.mock.timers.tick(400)
   assert.equal(life.canPet(visitor.key), true)
   // Dismissing without petting uses calm external exit + plain dive ripple & cue (never added to dismissedCount)
-  life.dismissVisitor(visitor.key)
+  life.dismissWhale(visitor.key)
   visitor = life.getSnapshot().whales.find(w => w.kind === 'visitor')
   assert.equal(visitor?.phase, 'feedback-external')
   assert.equal(visitor?.pettedOnExit, false)
@@ -1215,7 +1215,7 @@ test('casual visitor lifecycle schedules random visits, enforces click guard, di
   visitor = life.getSnapshot().whales.find(w => w.kind === 'visitor')
   assert.ok(visitor)
   test.mock.timers.tick(400)
-  life.dismissVisitor(visitor.key)
+  life.dismissWhale(visitor.key)
   test.mock.timers.tick(150)
   test.mock.timers.tick(700)
   assert.equal(life.getSnapshot().whales.length, 0)
@@ -1228,35 +1228,44 @@ test('casual visitor lifecycle schedules random visits, enforces click guard, di
   assert.equal(life.getSnapshot().whales.length, 0)
   test.mock.timers.tick(20)
   visitor = life.getSnapshot().whales.find(w => w.kind === 'visitor')
-  assert.ok(visitor)
+  assert.ok(visitor && visitor.summoned === false)
   test.mock.timers.tick(400)
 
-  // Visitor does NOT steal maxVisible slots from real requests or block Inbox Zero
+  // Casual visitor (rank 0) yields to requests when total reaches maxVisible, and does not block Inbox Zero
   const row = makeRow('req-1')
   const capTwo = { ...shortPrefs, maxVisible: 2 as const }
   life.sync({ feed: makeFeed([row, makeRow('req-2')]), prefs: capTwo, geom: WIDE_GEOM, currentSessionId: undefined, surfaceReady: true })
   assert.equal(life.getSnapshot().whales.filter(w => w.kind === 'request').length, 2)
   assert.equal(life.getSnapshot().queuedCount, 0)
+  assert.equal(life.getSnapshot().whales.find(w => w.kind === 'visitor')?.phase, 'feedback-external', 'casual visitor yields when requests fill maxVisible')
+  test.mock.timers.tick(150)
+  test.mock.timers.tick(700)
+  assert.equal(life.getSnapshot().whales.filter(w => w.kind === 'visitor').length, 0)
 
-  // Clear real requests while visitor stays floating -> Inbox Zero still fires!
+  // Clear real requests while a visitor is floating -> Inbox Zero still fires!
   life.sync({ feed: makeFeed([row]), prefs: capTwo, geom: WIDE_GEOM, currentSessionId: undefined, surfaceReady: true })
-  test.mock.timers.tick(900)
+  test.mock.timers.tick(150)
+  test.mock.timers.tick(700)
+  assert.equal(life.summonVisitor(), true)
+  test.mock.timers.tick(400)
+  assert.equal(life.getSnapshot().whales.length, 2)
   assert.ok(life.markActivated(row.key))
   life.sync({
     feed: makeFeed([makeRow('req-1', { receipt: 'success', interactive: false })]),
     prefs: capTwo, geom: WIDE_GEOM, currentSessionId: undefined, surfaceReady: true,
   })
   test.mock.timers.tick(260)
-  assert.equal(sounds.at(-1), 'clear', 'Inbox Zero still triggers while casual visitor is floating')
+  assert.equal(sounds.at(-1), 'clear', 'Inbox Zero still triggers while normal visitor is floating')
   test.mock.timers.tick(700)
 
   // Petting and patting produce distinct ripples & cues, and either triggers feedback-petted + happy-dive on exit
+  const activeVisitorKey = life.getSnapshot().whales.find(w => w.kind === 'visitor')!.key
   assert.equal(life.petWhale('nonexistent'), false)
   assert.equal(life.patWhale('nonexistent'), false)
-  assert.equal(life.petWhale(plugin.VISITOR_WHALE_KEY), true)
+  assert.equal(life.petWhale(activeVisitorKey), true)
   assert.equal(sounds.at(-1), 'pet')
   assert.ok(life.getSnapshot().ripples.some(r => r.kind === 'pet'))
-  assert.equal(life.patWhale(plugin.VISITOR_WHALE_KEY), true)
+  assert.equal(life.patWhale(activeVisitorKey), true)
   assert.equal(sounds.at(-1), 'pat')
   assert.ok(life.getSnapshot().ripples.some(r => r.kind === 'pat'))
   visitor = life.getSnapshot().whales.find(w => w.kind === 'visitor')
@@ -1264,13 +1273,13 @@ test('casual visitor lifecycle schedules random visits, enforces click guard, di
   assert.equal(visitor?.patCount, 1)
   assert.equal(visitor?.lastInteraction, 'pat')
 
-  life.dismissVisitor(plugin.VISITOR_WHALE_KEY)
+  life.dismissWhale(activeVisitorKey)
   visitor = life.getSnapshot().whales.find(w => w.kind === 'visitor')
   assert.equal(visitor?.phase, 'feedback-petted')
   assert.equal(visitor?.pettedOnExit, true)
   // Cannot pet or pat once exiting
-  assert.equal(life.petWhale(plugin.VISITOR_WHALE_KEY), false)
-  assert.equal(life.patWhale(plugin.VISITOR_WHALE_KEY), false)
+  assert.equal(life.petWhale(activeVisitorKey), false)
+  assert.equal(life.patWhale(activeVisitorKey), false)
   test.mock.timers.tick(450)
   assert.equal(sounds.at(-1), 'happy-dive')
   assert.ok(life.getSnapshot().ripples.some(r => r.kind === 'happy-dive'))
@@ -1281,20 +1290,20 @@ test('casual visitor lifecycle schedules random visits, enforces click guard, di
   life.summonVisitor()
   test.mock.timers.tick(400)
   assert.equal(life.patWhale(plugin.VISITOR_WHALE_KEY), true)
-  life.dismissVisitor(plugin.VISITOR_WHALE_KEY)
+  life.dismissWhale(plugin.VISITOR_WHALE_KEY)
   visitor = life.getSnapshot().whales.find(w => w.kind === 'visitor')
   assert.equal(visitor?.phase, 'feedback-petted')
   assert.equal(visitor?.pettedOnExit, true)
   test.mock.timers.tick(450)
   test.mock.timers.tick(700)
 
-  // maxVisible=1 keeps only one active whale: a floating visitor yields when a request arrives,
-  // and both scheduled and manual visitor summons wait until the active request clears.
+  // maxVisible=1 unified pool: a casual visitor yields to requests, while an explicit summon bumps the tail request
+  // back into the queue and refills that request once the user dismisses the summoned visitor.
   const singlePrefs = { ...shortPrefs, maxVisible: 1 as const }
   life.sync({ feed: makeFeed([]), prefs: singlePrefs, geom: WIDE_GEOM, currentSessionId: undefined, surfaceReady: true })
-  life.summonVisitor()
+  test.mock.timers.tick(5 * 60_000 + 20)
   test.mock.timers.tick(400)
-  assert.deepEqual(life.getSnapshot().whales.map(w => w.kind), ['visitor'])
+  assert.deepEqual(life.getSnapshot().whales.map(w => [w.kind, w.kind === 'visitor' && w.summoned]), [['visitor', false]])
   life.sync({
     feed: makeFeed([makeRow('solo-1'), makeRow('solo-2')]),
     prefs: singlePrefs, geom: WIDE_GEOM, currentSessionId: undefined, surfaceReady: true,
@@ -1306,20 +1315,36 @@ test('casual visitor lifecycle schedules random visits, enforces click guard, di
   test.mock.timers.tick(700)
   assert.deepEqual(life.getSnapshot().whales.map(w => w.key), ['approvals:solo-1'])
 
-  // Summoning while a request occupies the single slot holds off until requests clear
-  life.summonVisitor()
-  assert.equal(life.getSnapshot().whales.some(w => w.kind === 'visitor'), false)
+  // User explicit summon bumps solo-1 back into the FIFO queue and holds the slot until dismissed
+  assert.equal(life.summonVisitor(), true)
+  assert.equal(life.getSnapshot().whales.find(w => w.key === 'approvals:solo-1')?.phase, 'feedback-external')
+  assert.equal(life.getSnapshot().queuedCount, 2, 'bumped request immediately rejoins queue count')
+  test.mock.timers.tick(150)
+  test.mock.timers.tick(700)
+  assert.deepEqual(life.getSnapshot().whales.map(w => w.kind), ['visitor'])
+  // Subsequent feed syncs do NOT kick the summoned visitor out
+  life.sync({
+    feed: makeFeed([makeRow('solo-1'), makeRow('solo-2')]),
+    prefs: singlePrefs, geom: WIDE_GEOM, currentSessionId: undefined, surfaceReady: true,
+  })
+  assert.deepEqual(life.getSnapshot().whales.map(w => w.kind), ['visitor'])
+  // Dismissing the summoned visitor refills solo-1 automatically from the queue
+  life.dismissWhale(life.getSnapshot().whales[0]!.key)
+  test.mock.timers.tick(150)
+  test.mock.timers.tick(700)
+  test.mock.timers.tick(250)
+  assert.deepEqual(life.getSnapshot().whales.map(w => w.key), ['approvals:solo-1'])
+  assert.equal(life.getSnapshot().queuedCount, 1)
   life.sync({ feed: makeFeed([]), prefs: singlePrefs, geom: WIDE_GEOM, currentSessionId: undefined, surfaceReady: true })
-  assert.ok(life.getSnapshot().whales.some(w => w.kind === 'visitor'), 'queued summon surfaces once single slot clears')
-  test.mock.timers.tick(400)
-  life.dismissVisitor(plugin.VISITOR_WHALE_KEY)
   test.mock.timers.tick(150)
   test.mock.timers.tick(700)
 
-  // Disabling casual visits while a visitor is floating dives it silently without happy exit
-  life.summonVisitor()
+  // Disabling casual visits dives casual (rank 0) visitors silently while sparing user-summoned (rank 2) visitors
+  life.sync({ feed: makeFeed([]), prefs: shortPrefs, geom: WIDE_GEOM, currentSessionId: undefined, surfaceReady: true })
+  test.mock.timers.tick(5 * 60_000 + 20)
   test.mock.timers.tick(400)
-  assert.equal(life.petWhale(plugin.VISITOR_WHALE_KEY), true)
+  const casualKey = life.getSnapshot().whales[0]!.key
+  assert.equal(life.petWhale(casualKey), true)
   const beforeDisableSounds = sounds.length
   life.sync({ feed: makeFeed([]), prefs: { ...shortPrefs, casualVisit: 'off' }, geom: WIDE_GEOM, currentSessionId: undefined, surfaceReady: true })
   visitor = life.getSnapshot().whales.find(w => w.kind === 'visitor')
@@ -1327,14 +1352,14 @@ test('casual visitor lifecycle schedules random visits, enforces click guard, di
   assert.equal(visitor?.pettedOnExit, false)
   test.mock.timers.tick(150)
   test.mock.timers.tick(700)
-  assert.equal(sounds.length, beforeDisableSounds, 'disabling feature dives visitor silently')
+  assert.equal(sounds.length, beforeDisableSounds, 'disabling feature dives casual visitor silently')
   assert.equal(life.getSnapshot().whales.length, 0)
 
   // One-shot summon still works while cadence is 'off' without starting recurring timers afterward
   life.summonVisitor()
   assert.ok(life.getSnapshot().whales.some(w => w.kind === 'visitor'))
   test.mock.timers.tick(400)
-  life.dismissVisitor(plugin.VISITOR_WHALE_KEY)
+  life.dismissWhale(life.getSnapshot().whales[0]!.key)
   test.mock.timers.tick(150)
   test.mock.timers.tick(700)
   assert.equal(life.getSnapshot().whales.length, 0)
@@ -1508,10 +1533,8 @@ test('casual visitor coexists with Activity Hub request whales and cleans up cle
   await tick(700)
   assert.equal(Boolean(container.querySelector('[data-whale-kind="visitor"]')), false)
 
-  // Turning off cadence while another visitor is floating silently dives it
-  await act(async () => {
-    container.querySelector<HTMLButtonElement>('[data-dsh-whale-summon]')!.click()
-  })
+  // Turning off cadence dives casual (auto-spawned) visitors silently, while user-summoned whales stay on duty
+  await tick(12 * 60_000 + 50)
   await tick(400)
   assert.ok(container.querySelector('[data-whale-kind="visitor"]'))
   await act(async () => {
@@ -1521,6 +1544,18 @@ test('casual visitor coexists with Activity Hub request whales and cleans up cle
   await tick(150)
   await tick(700)
   assert.equal(Boolean(container.querySelector('[data-whale-kind="visitor"]')), false)
+
+  // Re-enable cadence, manually summon a whale, then turn cadence off -> user-summoned whale remains
+  await act(async () => {
+    container.querySelectorAll<HTMLButtonElement>('[data-dsh-whale-casual-visit] [role="tab"]')[0]!.click()
+    container.querySelector<HTMLButtonElement>('[data-dsh-whale-summon]')!.click()
+  })
+  await tick(400)
+  assert.ok(container.querySelector('[data-whale-kind="visitor"]'))
+  await act(async () => {
+    container.querySelectorAll<HTMLButtonElement>('[data-dsh-whale-casual-visit] [role="tab"]')[3]!.click()
+  })
+  assert.equal(container.querySelector('[data-whale-kind="visitor"]')?.getAttribute('data-phase'), 'floating')
 })
 
 test('singleVisitor toggle spawns continuous visitors up to cap (including 16 for unlimited), yields to requests, trims on re-enable, and renders settings row + ∞ tooltip', async test => {
@@ -1547,7 +1582,7 @@ test('singleVisitor toggle spawns continuous visitors up to cap (including 16 fo
   // Dismissing one visitor lets a replacement emerge once its dive finishes
   const firstKey = life.getSnapshot().whales[0]!.key
   test.mock.timers.tick(400)
-  life.dismissVisitor(firstKey)
+  life.dismissWhale(firstKey)
   test.mock.timers.tick(150)
   test.mock.timers.tick(700)
   assert.equal(life.getSnapshot().whales.length, 3)
@@ -1555,7 +1590,7 @@ test('singleVisitor toggle spawns continuous visitors up to cap (including 16 fo
   assert.equal(life.getSnapshot().whales.length, 4)
   test.mock.timers.tick(400)
 
-  // Pending requests take priority and trim excess visitors so total stays within maxVisible
+  // Pending requests take priority and trim excess casual visitors so total stays within maxVisible
   life.sync({
     feed: makeFeed([makeRow('r1'), makeRow('r2')]),
     prefs: multiCap4, geom: WIDE_GEOM, currentSessionId: undefined, surfaceReady: true,
@@ -1575,7 +1610,7 @@ test('singleVisitor toggle spawns continuous visitors up to cap (including 16 fo
   test.mock.timers.tick(700)
   assert.equal(life.getSnapshot().whales.filter(w => w.kind === 'visitor').length, 1)
 
-  // Turning off singleVisitor while 1 visitor is floating resumes spawning; switching cadence off dives all visitors
+  // Turning off singleVisitor while 1 visitor is floating resumes spawning; switching cadence off dives casual visitors
   life.sync({ feed: makeFeed([]), prefs: multiCap4, geom: WIDE_GEOM, currentSessionId: undefined, surfaceReady: true })
   test.mock.timers.tick(1000)
   test.mock.timers.tick(400)
@@ -1589,19 +1624,23 @@ test('singleVisitor toggle spawns continuous visitors up to cap (including 16 fo
   test.mock.timers.tick(700)
   assert.equal(life.getSnapshot().whales.length, 0)
 
-  // Manual summons with singleVisitor=false & cadence='off' stack up to cap without queuing stale extras
+  // Manual summons with singleVisitor=false & cadence='off' stack up to cap, then evict oldest to stay strictly at cap
   const offMulti2 = { ...plugin.DEFAULT_PREFERENCES, casualVisit: 'off' as const, singleVisitor: false, maxVisible: 2 as const }
   life.sync({ feed: makeFeed([]), prefs: offMulti2, geom: WIDE_GEOM, currentSessionId: undefined, surfaceReady: true })
   life.summonVisitor()
+  const oldestSummonKey = life.getSnapshot().whales[0]!.key
   life.summonVisitor()
-  life.summonVisitor() // already at cap: dropped cleanly
-  test.mock.timers.tick(400)
   assert.equal(life.getSnapshot().whales.length, 2)
-  life.dismissVisitor(life.getSnapshot().whales[0]!.key)
+  life.summonVisitor() // at cap: evicts oldest visitor cleanly and surfaces a fresh one
+  assert.equal(life.getSnapshot().whales.find(w => w.key === oldestSummonKey)?.phase, 'feedback-external')
+  test.mock.timers.tick(150)
+  test.mock.timers.tick(700)
+  assert.equal(life.getSnapshot().whales.length, 2)
+  life.dismissWhale(life.getSnapshot().whales[0]!.key)
   test.mock.timers.tick(150)
   test.mock.timers.tick(700)
   assert.equal(life.getSnapshot().whales.length, 1, 'no stale summon surfaces after dismissing one at cap')
-  life.dismissVisitor(life.getSnapshot().whales[0]!.key)
+  life.dismissWhale(life.getSnapshot().whales[0]!.key)
   test.mock.timers.tick(150)
   test.mock.timers.tick(700)
 
@@ -1875,7 +1914,7 @@ test('phrases bridge validates quickPhrases v1, registers presenter, and forward
   assert.equal(bridge.connection.getSnapshot().status, 'missing')
 
   let presenterRegistered = false
-  let triggerSummon: (() => void) | null = null
+  let triggerSummon: (() => boolean | void) | null = null
   const fakeService = {
     version: 1 as const,
     state: {
@@ -1891,7 +1930,7 @@ test('phrases bridge validates quickPhrases v1, registers presenter, and forward
     },
     applyPhrase: () => 'noop' as const,
     openManager: () => {},
-    registerPresenter(delegate: { readonly id: string; onSummon(): void }) {
+    registerPresenter(delegate: { readonly id: string; onSummon(): boolean | void }) {
       presenterRegistered = delegate.id === 'dsh-whale-post'
       triggerSummon = delegate.onSummon
       return () => { presenterRegistered = false; triggerSummon = null }
@@ -1899,94 +1938,175 @@ test('phrases bridge validates quickPhrases v1, registers presenter, and forward
   }
 
   let received = 0
-  const unsubSummon = bridge.onSummon(() => { received += 1 })
+  let listenerResult: boolean | void = undefined
+  const unsubSummon = bridge.onSummon(() => { received += 1; return listenerResult })
   const releaseValid = bridge.attach(fakeService)
   assert.equal(bridge.connection.getSnapshot().status, 'connected')
   assert.equal(presenterRegistered, true)
-  triggerSummon?.()
+  assert.equal(triggerSummon?.(), true)
   assert.equal(received, 1)
+  listenerResult = false
+  assert.equal(triggerSummon?.(), false, 'forwards false when summon listener declines')
+  assert.equal(received, 2)
 
   unsubSummon()
+  assert.equal(triggerSummon?.(), false, 'returns false when no summon listeners are attached')
   releaseValid()
   assert.equal(presenterRegistered, false)
   assert.equal(bridge.connection.getSnapshot().status, 'missing')
   bridge.dispose()
 })
 
-test('phrases whale shares unified whale lifecycle (free move, pet, pat, happy dive) and stays independent of casual visits', test => {
+test('corner summon creates a unified normal visitor, shares cap/singleVisitor, bumps tail request and refills on dive', test => {
   test.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 10_000 })
   const sounds: SoundCue[] = []
   const life = plugin.createWhaleLifecycle({
     now: () => Date.now(),
     random: () => 0.4,
+    timings: { casualVisitRangesMs: { quick: [1000, 1000], short: [1000, 1000], medium: [1000, 1000] } },
     onSound: cue => sounds.push(cue),
   })
 
-  // Does not auto-surface before glowing-corner summon
-  life.sync({ feed: null, prefs: plugin.DEFAULT_PREFERENCES, geom: WIDE_GEOM, currentSessionId: undefined, surfaceReady: true, phrasesEnabled: true })
-  test.mock.timers.tick(3000)
-  assert.equal(life.getSnapshot().whales.length, 0)
+  const hint = { x: 1320, y: 620 }
+  const singleQuick = { ...plugin.DEFAULT_PREFERENCES, casualVisit: 'quick' as const, singleVisitor: true, maxVisible: 2 as const }
+  life.sync({ feed: null, prefs: singleQuick, geom: WIDE_GEOM, currentSessionId: undefined, surfaceReady: true })
 
-  // Corner summon spawns a real kind='phrases' whale near the corner hint; re-summon stays calm without duplicating
-  life.summonPhrases({ x: 980, y: 620 })
-  const w1 = life.getSnapshot().whales.find(w => w.key === plugin.PHRASES_WHALE_KEY)
-  assert.ok(w1 && w1.kind === 'phrases' && w1.phase === 'emerging')
+  // 1) Corner summon spawns a normal kind='visitor' whale near the corner hint; immediate re-summon at same spot ripples without respawning
+  assert.equal(life.summonVisitor(hint), true)
+  const w1 = life.getSnapshot().whales[0]!
+  assert.equal(w1.kind, 'visitor')
+  assert.equal(w1.summoned, true)
+  assert.equal(w1.phase, 'emerging')
   assert.equal(sounds.at(-1), 'emerge')
+  const cornerSpot = w1.slot
   test.mock.timers.tick(plugin.DEFAULT_TIMINGS.emergeSettleMs + 20)
   assert.equal(life.getSnapshot().whales[0]?.phase, 'floating')
 
   const countBeforeResummon = sounds.length
-  life.summonPhrases({ x: 980, y: 620 })
-  assert.equal(life.getSnapshot().whales.length, 1)
+  assert.equal(life.summonVisitor(hint), true)
+  assert.equal(life.getSnapshot().whales.length, 1, 're-summoning while already at corner does not duplicate or dive')
+  assert.equal(life.getSnapshot().whales[0]?.key, w1.key)
   assert.equal(sounds.length, countBeforeResummon)
   assert.equal(life.getSnapshot().ripples.at(-1)?.kind, 'hover')
 
-  // Supports full playful whale actions: free drag move, bubble tap, single-click pet, double-click pat
-  life.moveWhale(plugin.PHRASES_WHALE_KEY, { x: 340, y: 260 }, WIDE_GEOM, true)
-  const moved = life.getSnapshot().whales[0]!
-  assert.equal(moved.pinnedByUser, true)
-  assert.equal(moved.slot.x, 340)
-  assert.equal(moved.slot.y, 260)
+  // Shares singleVisitor quota with casual visits: no second whale appears even after casual interval passes
+  test.mock.timers.tick(5000)
+  assert.equal(life.getSnapshot().whales.length, 1)
 
-  life.tapWhale(plugin.PHRASES_WHALE_KEY)
+  // 2) Dragging the whale away from the corner, then summoning at the corner again dives the distant one and emerges right at the corner
+  life.moveWhale(w1.key, { x: 340, y: 220 }, WIDE_GEOM, false)
+  assert.equal(life.summonVisitor(hint), true)
+  assert.equal(life.getSnapshot().whales.find(w => w.key === w1.key)?.phase, 'feedback-external', 'distant visitor dives calmly')
+  const w2 = life.getSnapshot().whales.find(w => w.key !== w1.key)!
+  assert.equal(w2.kind, 'visitor')
+  assert.equal(w2.slot.x, cornerSpot.x)
+  assert.equal(w2.slot.y, cornerSpot.y)
+  test.mock.timers.tick(150)
+  test.mock.timers.tick(700)
+  assert.deepEqual(life.getSnapshot().whales.map(w => w.key), [w2.key])
+
+  // Supports full normal whale actions: tap, pet, pat, happy dive
+  life.tapWhale(w2.key)
   assert.equal(life.getSnapshot().whales[0]?.tapTick, 1)
   assert.equal(sounds.at(-1), 'tap')
-
-  assert.equal(life.petWhale(plugin.PHRASES_WHALE_KEY), true)
+  assert.equal(life.petWhale(w2.key), true)
   assert.equal(sounds.at(-1), 'pet')
-  assert.equal(life.patWhale(plugin.PHRASES_WHALE_KEY), true)
+  assert.equal(life.patWhale(w2.key), true)
   assert.equal(sounds.at(-1), 'pat')
 
-  // Turning off casualVisit or syncing visitors never dismisses the phrases whale
-  life.sync({
-    feed: null,
-    prefs: { ...plugin.DEFAULT_PREFERENCES, casualVisit: 'off', singleVisitor: true },
-    geom: WIDE_GEOM, currentSessionId: undefined, surfaceReady: true, phrasesEnabled: true,
-  })
-  assert.equal(life.getSnapshot().whales.filter(w => w.kind === 'phrases').length, 1)
-
-  // Right-click dives happily when petted/patted, then removes whale until re-summoned
-  life.dismissVisitor(plugin.PHRASES_WHALE_KEY)
-  const exiting = life.getSnapshot().whales[0]!
-  assert.equal(exiting.phase, 'feedback-petted')
-  assert.equal(exiting.kind === 'phrases' && exiting.pettedOnExit, true)
+  // 3) Unified cap with request queue: with maxVisible=2 and 2 requests [r1, r2] (+ r3 waiting),
+  // summoning at corner bumps the tail request r2 back to queue (leaving [r1, visitor]) and refills r2 on dismiss!
+  life.dismissWhale(w2.key)
+  assert.equal(life.getSnapshot().whales[0]?.phase, 'feedback-petted')
   test.mock.timers.tick(plugin.DEFAULT_TIMINGS.pettedHoldMs + 10)
   test.mock.timers.tick(plugin.DEFAULT_TIMINGS.diveDurationMs + 10)
-  assert.equal(life.getSnapshot().whales.length, 0)
   assert.equal(sounds.at(-1), 'happy-dive')
+  assert.equal(life.getSnapshot().whales.length, 0)
 
-  // Re-summon works cleanly and disabling phrases handoff calmly dives it away
-  life.summonPhrases({ x: 980, y: 620 })
-  assert.equal(life.getSnapshot().whales.length, 1)
-  life.sync({ feed: null, prefs: plugin.DEFAULT_PREFERENCES, geom: WIDE_GEOM, currentSessionId: undefined, surfaceReady: true, phrasesEnabled: false })
+  const r1 = makeRow('r1')
+  const r2 = makeRow('r2')
+  const r3 = makeRow('r3')
+  const cap2Off = { ...plugin.DEFAULT_PREFERENCES, casualVisit: 'off' as const, singleVisitor: true, maxVisible: 2 as const }
+  life.sync({ feed: makeFeed([r1, r2, r3]), prefs: cap2Off, geom: WIDE_GEOM, currentSessionId: undefined, surfaceReady: true })
+  test.mock.timers.tick(400)
+  assert.deepEqual(life.getSnapshot().whales.map(w => w.key), [r1.key, r2.key])
+  assert.equal(life.getSnapshot().queuedCount, 1)
+  life.moveWhale(r1.key, { x: 1320, y: 240 }, WIDE_GEOM, false) // keep r1 clear of r2's spot
+  life.moveWhale(r2.key, { x: 360, y: 240 }, WIDE_GEOM, false)  // remember r2's spot
+
+  assert.equal(life.summonVisitor(hint), true)
+  assert.equal(life.getSnapshot().whales.find(w => w.key === r2.key)?.phase, 'feedback-external', 'tail request r2 yields to corner summon')
+  assert.equal(life.getSnapshot().whales.find(w => w.key === r1.key)?.phase, 'floating', 'higher-priority r1 stays untouched')
+  assert.equal(life.getSnapshot().queuedCount, 2, 'r2 immediately joins r3 in queue count')
+  test.mock.timers.tick(150)
+  test.mock.timers.tick(700)
+  assert.equal(life.getSnapshot().whales.length, 2)
+  const w3 = life.getSnapshot().whales.find(w => w.kind === 'visitor')!
+  assert.ok(w3 && Math.hypot(w3.slot.x - cornerSpot.x, w3.slot.y - cornerSpot.y) <= 10)
+
+  // Feed refresh does NOT kick out the summoned whale while it is on duty
+  life.sync({ feed: makeFeed([r1, r2, r3]), prefs: cap2Off, geom: WIDE_GEOM, currentSessionId: undefined, surfaceReady: true })
+  assert.equal(life.getSnapshot().whales.some(w => w.key === w3.key && w.phase === 'floating'), true)
+  assert.equal(life.getSnapshot().queuedCount, 2)
+
+  // Dismissing w3 automatically refills r2 (FIFO ahead of r3) at its remembered position!
+  life.dismissWhale(w3.key)
   test.mock.timers.tick(plugin.DEFAULT_TIMINGS.externalHoldMs + 10)
   test.mock.timers.tick(plugin.DEFAULT_TIMINGS.diveDurationMs + 10)
+  test.mock.timers.tick(plugin.DEFAULT_TIMINGS.refillDelayMs + 20)
+  assert.deepEqual(life.getSnapshot().whales.map(w => w.key), [r1.key, r2.key])
+  assert.equal(life.getSnapshot().whales.find(w => w.key === r2.key)?.slot.x, 360, 'refilled r2 restores its stashed slot')
+  assert.equal(life.getSnapshot().queuedCount, 1)
+
+  // 4) An active open-dialog request (rank ∞) is never evicted; with maxVisible=1 and sole active dialog, summon returns false
+  const cap1Off = { ...cap2Off, maxVisible: 1 as const }
+  life.sync({ feed: makeFeed([makeRow('act', { active: true })]), prefs: cap1Off, geom: WIDE_GEOM, currentSessionId: undefined, surfaceReady: true })
+  test.mock.timers.tick(150)
+  test.mock.timers.tick(700)
+  assert.equal(life.getSnapshot().whales[0]?.phase, 'active')
+  assert.equal(life.summonVisitor(hint), false, 'never evicts an active open dialog')
+  assert.deepEqual(life.getSnapshot().whales.map(w => w.key), ['approvals:act'])
+
+  // 5) With singleVisitor=false & maxVisible=2 full of visitors away from corner, corner summon dives 1 visitor and emerges at corner
+  const multi2Off = { ...cap2Off, singleVisitor: false, maxVisible: 2 as const }
+  life.sync({ feed: makeFeed([]), prefs: multi2Off, geom: WIDE_GEOM, currentSessionId: undefined, surfaceReady: true })
+  test.mock.timers.tick(260)
+  test.mock.timers.tick(700)
   assert.equal(life.getSnapshot().whales.length, 0)
+  life.summonVisitor()
+  life.summonVisitor()
+  test.mock.timers.tick(400)
+  const [m1, m2] = life.getSnapshot().whales
+  life.moveWhale(m1.key, { x: 340, y: 200 }, WIDE_GEOM, false) // farthest from corner
+  life.moveWhale(m2.key, { x: 380, y: 500 }, WIDE_GEOM, false)
+  assert.equal(life.summonVisitor(hint), true)
+  assert.equal(life.getSnapshot().whales.find(w => w.key === m1.key)?.phase, 'feedback-external', 'evicts farthest visitor when normal quota is full')
+  test.mock.timers.tick(150)
+  test.mock.timers.tick(700)
+  assert.equal(life.getSnapshot().whales.length, 2)
+  assert.ok(life.getSnapshot().whales.some(w => Math.hypot(w.slot.x - cornerSpot.x, w.slot.y - cornerSpot.y) <= 10))
+
+  // 6) A casual (rank 0) visitor already sitting near the corner gets promoted to summoned (rank 2) on corner summon
+  life.sync({ feed: makeFeed([]), prefs: singleQuick, geom: WIDE_GEOM, currentSessionId: undefined, surfaceReady: true })
+  test.mock.timers.tick(150)
+  test.mock.timers.tick(700)
+  for (const w of life.getSnapshot().whales) life.dismissWhale(w.key)
+  test.mock.timers.tick(150)
+  test.mock.timers.tick(700)
+  test.mock.timers.tick(1050)
+  test.mock.timers.tick(400)
+  const casual = life.getSnapshot().whales[0]!
+  assert.equal(casual.kind === 'visitor' && casual.summoned, false)
+  life.moveWhale(casual.key, cornerSpot, WIDE_GEOM, false)
+  assert.equal(life.summonVisitor(hint), true)
+  const promoted = life.getSnapshot().whales[0]!
+  assert.equal(promoted.key, casual.key, 'reuses the casual whale already at the corner')
+  assert.equal(promoted.kind === 'visitor' && promoted.summoned, true, 'promotes reused corner whale to summoned priority')
 
   life.dispose()
 })
 
-test('phrases whale renders as a regular draggable/pettable whale in PondOverlay without Activity Hub and opens circular icon bubbles on hover/focus', async t => {
+test('normal whale in PondOverlay opens circular quick-phrases bubbles on hover/focus without Activity Hub and degrades cleanly when handoff turns off', async t => {
   const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' })
   Object.defineProperty(dom.window.document, 'hidden', { configurable: true, get: () => false })
   const prev = {
@@ -2089,13 +2209,13 @@ test('phrases whale renders as a regular draggable/pettable whale in PondOverlay
     }))
   })
 
-  // Corner summon spawns a regular .dwp-whale (kind='phrases') without Activity Hub; popup stays hidden and idle
+  // Corner summon spawns a normal .dwp-whale (kind='visitor') without Activity Hub; popup stays hidden and idle
   await act(async () => { summonCb?.() })
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 400)) })
-  const whaleEl = mount.querySelector<HTMLElement>('.dwp-whale[data-whale-kind="phrases"]')!
-  assert.ok(whaleEl, 'phrases whale mounts as a unified .dwp-whale inside PondOverlay without Activity Hub')
+  const whaleEl = mount.querySelector<HTMLElement>('.dwp-whale[data-whale-kind="visitor"]')!
+  assert.ok(whaleEl, 'corner summon mounts a unified normal .dwp-whale inside PondOverlay without Activity Hub')
   assert.ok(whaleEl.querySelector('.dwp-sprite-box'), 'reuses standard whale sprite + eye blink DOM')
-  assert.equal(whaleEl.querySelector('.dwp-dismiss'), null, 'no Activity Hub close button on phrases whale')
+  assert.equal(whaleEl.querySelector('.dwp-dismiss'), null, 'no Activity Hub close button on normal whale')
   const popupEl = whaleEl.querySelector<HTMLElement>('[data-dsh-whale-phrase-bubbles]')!
   assert.ok(popupEl?.classList.contains('dwp-popup'), 'phrases popup shares the unified .dwp-popup CSS base')
   assert.equal(whaleEl.getAttribute('data-hovered'), null)
@@ -2204,19 +2324,31 @@ test('phrases whale renders as a regular draggable/pettable whale in PondOverlay
   dom.window.matchMedia = prevMatchMedia
   assert.equal(whaleEl.getAttribute('data-hovered'), null, 'swim-back away from stationary release pointer clears stale hover')
 
-  // Right-click dives the petted/patted phrases whale happily
-  await act(async () => {
-    whaleEl.dispatchEvent(new dom.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
-  })
-  assert.equal(mount.querySelector('.dwp-whale[data-whale-kind="phrases"]')?.getAttribute('data-phase'), 'feedback-petted')
-  assert.equal(mount.querySelector('.dwp-whale[data-whale-kind="phrases"]')?.getAttribute('data-petted-exit'), 'true')
-
-  // Detaching quickPhrases cleanly removes phrases service
+  // Turning off handoff keeps the normal whale on screen and reverts her popup to the normal visitor tip
   await act(async () => {
     phrasesSnap = { ...phrasesSnap, handoffEnabled: false }
     for (const l of [...stateListeners]) l()
-    detachPhrases?.()
   })
+  assert.ok(mount.querySelector('.dwp-whale[data-whale-kind="visitor"]'), 'disabling handoff keeps the normal whale floating')
+  assert.equal(mount.querySelector('[data-dsh-whale-phrase-bubbles]'), null, 'phrase bubbles detach when handoff turns off')
+  assert.ok(mount.querySelector('.dwp-visitor-tip'), 'reverts seamlessly to normal visitor tooltip')
+
+  // Re-enabling handoff immediately restores phrase bubbles on the same whale
+  await act(async () => {
+    phrasesSnap = { ...phrasesSnap, handoffEnabled: true }
+    for (const l of [...stateListeners]) l()
+  })
+  assert.ok(mount.querySelector('[data-dsh-whale-phrase-bubbles]'))
+
+  // Right-click dives the petted/patted whale happily
+  await act(async () => {
+    whaleEl.dispatchEvent(new dom.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+  })
+  assert.equal(mount.querySelector('.dwp-whale[data-whale-kind="visitor"]')?.getAttribute('data-phase'), 'feedback-petted')
+  assert.equal(mount.querySelector('.dwp-whale[data-whale-kind="visitor"]')?.getAttribute('data-petted-exit'), 'true')
+
+  // Detaching quickPhrases cleanly disconnects phrases service
+  await act(async () => { detachPhrases?.() })
 
   await act(async () => { root.unmount() })
   for (const d of disposers.reverse()) d()
@@ -2637,13 +2769,7 @@ test('pond state store validates payloads, deduplicates identical writes, clears
         kind: 'visitor' as const,
         key: 'dsh-whale-post:visitor:3',
         slot: { x: 1320, y: 460, offsetX: 470, facing: 'left' as const },
-        scale: 0.86, spacing: 1.18, pinnedByUser: true, petCount: 2, patCount: 1,
-      },
-      {
-        kind: 'phrases' as const,
-        key: plugin.PHRASES_WHALE_KEY,
-        slot: { x: 1280, y: 600, offsetX: 430, facing: 'left' as const },
-        scale: 1.04, spacing: 0.96, pinnedByUser: false, petCount: 0, patCount: 1,
+        scale: 0.86, spacing: 1.18, pinnedByUser: true, summoned: true, petCount: 2, patCount: 1,
       },
     ],
   }
@@ -2676,7 +2802,8 @@ test('pond state store validates payloads, deduplicates identical writes, clears
     recentSpawns: [{ x: 400, y: 300 }, { x: Number.NaN, y: 10 }],
     dismissed: ['approvals:a', '', 'approvals:a'],
     whales: [
-      { kind: 'phrases', key: 'wrong-key', slot: { x: 400, y: 300, offsetX: 0, facing: 'left' }, scale: 1, spacing: 1, pinnedByUser: false, petCount: 0, patCount: 0 },
+      { kind: 'phrases', key: 'dsh-whale-post:phrases', slot: { x: 400, y: 300, offsetX: 0, facing: 'left' }, scale: 1, spacing: 1, pinnedByUser: false, petCount: 0, patCount: 0 },
+      { kind: 'visitor', key: 'bad-summoned', slot: { x: 400, y: 300, offsetX: 0, facing: 'left' }, scale: 1, spacing: 1, pinnedByUser: false, summoned: 'yes', petCount: 0, patCount: 0 },
       { kind: 'visitor', key: 'bad-scale', slot: { x: 400, y: 300, offsetX: 0, facing: 'left' }, scale: 0, spacing: 1, pinnedByUser: false, petCount: 0, patCount: 0 },
       { kind: 'visitor', key: 'bad-facing', slot: { x: 400, y: 300, offsetX: 0, facing: 'up' }, scale: 1, spacing: 1, pinnedByUser: false, petCount: 0, patCount: 0 },
       { kind: 'request', key: 'missing-interacted', slot: { x: 400, y: 300, offsetX: 0, facing: 'left' }, scale: 1, spacing: 1, pinnedByUser: false },
@@ -2736,7 +2863,7 @@ test('lifecycle persists and restores all whale positions, physical properties, 
     casualVisit: 'off' as const,
   }
 
-  // --- Session 1: spawn requests, visitors, and phrases whale; move, pet, pat, dismiss ---
+  // --- Session 1: spawn requests and unified normal visitors (including corner-hint summon); move, pet, pat, dismiss ---
   const life1 = plugin.createWhaleLifecycle({
     now: () => clock,
     random: nextRand,
@@ -2748,39 +2875,35 @@ test('lifecycle persists and restores all whale positions, physical properties, 
   life1.sync({
     feed: makeFeed([r1, r2, rGone]),
     prefs, geom: sidebarClosed, currentSessionId: undefined,
-    surfaceReady: true, conversationActive: true, phrasesEnabled: true, phrasesConnected: true,
+    surfaceReady: true, conversationActive: true,
   })
   life1.summonVisitor()
-  life1.summonVisitor()
-  life1.summonPhrases({ x: 1180, y: 640 })
+  life1.summonVisitor({ x: 1180, y: 640 })
 
   clock += 500
   const s1Whales = life1.getSnapshot().whales
-  const v1 = s1Whales.find(w => w.kind === 'visitor')!
-  const v2 = s1Whales.filter(w => w.kind === 'visitor')[1]!
-  const ph1 = s1Whales.find(w => w.kind === 'phrases')!
+  const [v1, v2] = s1Whales.filter(w => w.kind === 'visitor')
   const req1 = s1Whales.find(w => w.key === r1.key)!
   const req2 = s1Whales.find(w => w.key === r2.key)!
 
   life1.moveWhale(req1.key, { x: 240, y: 260 }, sidebarClosed, false) // offsetX = -480
   life1.moveWhale(v1.key, { x: 1200, y: 260 }, sidebarClosed, false)  // offsetX = +480
-  life1.moveWhale(ph1.key, { x: 1200, y: 520 }, sidebarClosed, false) // offsetX = +480
+  life1.moveWhale(v2.key, { x: 1200, y: 520 }, sidebarClosed, false)  // offsetX = +480
   life1.moveWhale(req2.key, { x: 240, y: 520 }, sidebarClosed, false) // offsetX = -480
   assert.ok(life1.markActivated(req1.key))
   assert.equal(life1.petWhale(v1.key), true)
   assert.equal(life1.petWhale(v1.key), true)
   assert.equal(life1.patWhale(v1.key), true)
-  assert.equal(life1.patWhale(ph1.key), true)
+  assert.equal(life1.patWhale(v2.key), true)
   life1.dismissWhale(req2.key)
 
   const expectedR1 = { scale: req1.scale, spacing: req1.spacing }
   const expectedR2 = { scale: req2.scale, spacing: req2.spacing }
   const expectedV1 = { key: v1.key, scale: v1.scale, spacing: v1.spacing }
   const expectedV2 = { key: v2.key, scale: v2.scale, spacing: v2.spacing }
-  const expectedPh = { scale: ph1.scale, spacing: ph1.spacing }
   life1.dispose()
 
-  // --- Session 2: reopen on Plugins page first (must NOT clamp visitors/phrases to off-conversation geom) ---
+  // --- Session 2: reopen on Plugins page first (must NOT clamp visitors to off-conversation geom) ---
   const sounds2: SoundCue[] = []
   const life2 = plugin.createWhaleLifecycle({
     now: () => clock,
@@ -2790,21 +2913,22 @@ test('lifecycle persists and restores all whale positions, physical properties, 
   })
   life2.sync({
     feed: null, prefs, geom: NARROW_GEOM, currentSessionId: undefined,
-    surfaceReady: false, conversationActive: false, phrasesEnabled: false, phrasesConnected: false,
+    surfaceReady: false, conversationActive: false,
   })
-  assert.equal(life2.getSnapshot().whales.length, 0, 'does not hydrate visual visitors/phrases off-conversation')
+  assert.equal(life2.getSnapshot().whales.length, 0, 'does not hydrate visual visitors off-conversation')
   assert.equal(life2.getSnapshot().dismissedCount, 0, 'does not show fake buoy while Activity Hub is disconnected')
 
-  // Enter conversation with sidebar OPEN (+130px shift) BEFORE hub or quickPhrases attach
+  // Enter conversation with sidebar OPEN (+130px shift) BEFORE Activity Hub attaches
   life2.sync({
     feed: null, prefs, geom: sidebarOpen, currentSessionId: undefined,
-    surfaceReady: true, conversationActive: true, phrasesEnabled: false, phrasesConnected: false,
+    surfaceReady: true, conversationActive: true,
   })
   assert.deepEqual(sounds2, [], 'restored whales appear silently without emerge sound burst')
   const restoredV1 = life2.getSnapshot().whales.find(w => w.key === expectedV1.key)
   const restoredV2 = life2.getSnapshot().whales.find(w => w.key === expectedV2.key)
   assert.ok(restoredV1 && restoredV1.kind === 'visitor' && restoredV2 && restoredV2.kind === 'visitor')
   assert.equal(restoredV1.phase, 'floating')
+  assert.equal(restoredV1.summoned, true)
   assert.equal(restoredV1.slot.x, 1330, 'visitor translates rigidly by +130px preserving absolute offsetX')
   assert.equal(restoredV1.slot.y, 260)
   assert.equal(restoredV1.slot.offsetX, 480)
@@ -2814,29 +2938,19 @@ test('lifecycle persists and restores all whale positions, physical properties, 
   assert.equal(restoredV1.petCount, 2)
   assert.equal(restoredV1.patCount, 1)
   assert.equal(restoredV1.interactionTick, 0, 'restored petted whale does not replay reaction burst on mount')
+  assert.equal(restoredV2.phase, 'floating')
+  assert.equal(restoredV2.summoned, true)
+  assert.equal(restoredV2.slot.x, 1330)
+  assert.equal(restoredV2.slot.y, 520)
   assert.equal(restoredV2.scale, expectedV2.scale)
   assert.equal(restoredV2.spacing, expectedV2.spacing)
-
-  // Quick phrases attaches asynchronously -> phrases whale restores cleanly at its translated position
-  life2.sync({
-    feed: null, prefs, geom: sidebarOpen, currentSessionId: undefined,
-    surfaceReady: true, conversationActive: true, phrasesEnabled: true, phrasesConnected: true,
-  })
-  const restoredPh = life2.getSnapshot().whales.find(w => w.kind === 'phrases')
-  assert.ok(restoredPh && restoredPh.kind === 'phrases')
-  assert.equal(restoredPh.phase, 'floating')
-  assert.equal(restoredPh.slot.x, 1330)
-  assert.equal(restoredPh.slot.y, 520)
-  assert.equal(restoredPh.scale, expectedPh.scale)
-  assert.equal(restoredPh.spacing, expectedPh.spacing)
-  assert.equal(restoredPh.patCount, 1)
-  assert.equal(restoredPh.pinnedByUser, true)
-  assert.deepEqual(sounds2, [])
+  assert.equal(restoredV2.patCount, 1)
+  assert.equal(restoredV2.pinnedByUser, true)
 
   // Activity Hub attaches asynchronously with r1 & r2 (r-gone already resolved!)
   life2.sync({
     feed: makeFeed([r1, r2]), prefs, geom: sidebarOpen, currentSessionId: undefined,
-    surfaceReady: true, conversationActive: true, phrasesEnabled: true, phrasesConnected: true,
+    surfaceReady: true, conversationActive: true,
   })
   const restoredR1 = life2.getSnapshot().whales.find(w => w.key === r1.key)
   assert.ok(restoredR1 && restoredR1.kind === 'request')
@@ -2870,7 +2984,7 @@ test('lifecycle persists and restores all whale positions, physical properties, 
   assert.equal(new Set(allVisitors.map(v => v.key)).size, 3)
 
   // Dismissing a visitor immediately removes it from storage (even if closing mid-dive!)
-  life2.dismissVisitor(expectedV1.key)
+  life2.dismissWhale(expectedV1.key)
   assert.equal(life2.getSnapshot().whales.find(w => w.key === expectedV1.key)?.phase, 'feedback-petted')
   assert.equal(plugin.createPondStateStore(storage).load()!.whales.some(w => w.key === expectedV1.key), false)
 
@@ -2878,7 +2992,7 @@ test('lifecycle persists and restores all whale positions, physical properties, 
   clock += 20_000
   life2.sync({
     feed: makeFeed([r1, r2]), prefs, geom: sidebarOpen, currentSessionId: undefined,
-    surfaceReady: true, conversationActive: true, phrasesEnabled: true, phrasesConnected: true,
+    surfaceReady: true, conversationActive: true,
   })
   assert.equal(plugin.createPondStateStore(storage).load()!.whales.some(w => w.key === rGone.key), false)
   life2.dispose()
@@ -3002,23 +3116,25 @@ test('PondOverlay persists whales, scales, pets, and mid-glide drop positions ac
     return { container, render, connectPhrases, summonPhrases: () => act(async () => { summonPhrasesCb?.() }), unmount }
   }
 
-  // Session 1 (no Activity Hub, casualVisit='off'): enable sizeJitter, summon 1 visitor + phrases whale, pet, flick + pagehide
+  // Session 1 (no Activity Hub, casualVisit='off'): enable sizeJitter, disable singleVisitor, summon via Say hi + corner, pet/pat, flick + pagehide
   const s1 = mountSession()
   await s1.render(null)
   await s1.connectPhrases()
   await act(async () => {
     s1.container.querySelector<HTMLButtonElement>('[data-dsh-whale-size-jitter] [role="switch"]')!.click()
+    s1.container.querySelector<HTMLButtonElement>('[data-dsh-whale-single-visitor] [role="switch"]')!.click()
     s1.container.querySelector<HTMLButtonElement>('[data-dsh-whale-summon]')!.click()
   })
   await s1.summonPhrases()
   await act(async () => { t.mock.timers.tick(400) })
 
-  const vis1 = s1.container.querySelector<HTMLElement>('[data-whale-kind="visitor"]')!
-  const ph1 = s1.container.querySelector<HTMLElement>('[data-whale-kind="phrases"]')!
+  const [vis1, ph1] = [...s1.container.querySelectorAll<HTMLElement>('[data-whale-kind="visitor"]')]
   assert.ok(vis1 && ph1)
+  const visKey1 = vis1.getAttribute('data-whale-key')!
+  const phKey1 = ph1.getAttribute('data-whale-key')!
   const visScale1 = vis1.querySelector<HTMLButtonElement>('.dwp-btn')!.style.getPropertyValue('--dwp-scale')
   const phScale1 = ph1.querySelector<HTMLButtonElement>('.dwp-btn')!.style.getPropertyValue('--dwp-scale')
-  assert.ok(visScale1 && phScale1, 'both whales carry jittered scales')
+  assert.ok(visScale1 && phScale1, 'both normal whales carry jittered scales')
 
   await act(async () => {
     vis1.querySelector<HTMLButtonElement>('.dwp-btn')!.click()
@@ -3046,7 +3162,7 @@ test('PondOverlay persists whales, scales, pets, and mid-glide drop positions ac
   await act(async () => { dom.window.dispatchEvent(new dom.window.Event('pagehide')) })
   const savedAfterDrag = plugin.createPondStateStore(dom.window.localStorage).load()!
   assert.equal(savedAfterDrag.whales.length, 2)
-  const savedVis = savedAfterDrag.whales.find(w => w.kind === 'visitor')!
+  const savedVis = savedAfterDrag.whales.find(w => w.key === visKey1)!
   assert.equal(savedVis.pinnedByUser, true)
   assert.ok(Math.hypot(savedVis.slot.x - startLeft, savedVis.slot.y - startTop) >= 20, 'pagehide settles mid-glide destination into storage')
 
@@ -3060,8 +3176,8 @@ test('PondOverlay persists whales, scales, pets, and mid-glide drop positions ac
   await s2.connectPhrases()
   await act(async () => { t.mock.timers.tick(50) })
 
-  const vis2 = s2.container.querySelector<HTMLElement>('[data-whale-kind="visitor"]')!
-  const ph2 = s2.container.querySelector<HTMLElement>('[data-whale-kind="phrases"]')!
+  const vis2 = s2.container.querySelector<HTMLElement>(`[data-whale-key="${visKey1}"]`)!
+  const ph2 = s2.container.querySelector<HTMLElement>(`[data-whale-key="${phKey1}"]`)!
   assert.ok(vis2 && ph2)
   assert.equal(vis2.getAttribute('data-phase'), 'floating')
   assert.equal(vis2.getAttribute('data-pet-count'), '1')
@@ -3096,7 +3212,7 @@ test('PondOverlay persists whales, scales, pets, and mid-glide drop positions ac
   })
   await s2.render('plugins')
   await s2.render(null)
-  const settledVis = s2.container.querySelector<HTMLElement>('[data-whale-kind="visitor"]')!
+  const settledVis = s2.container.querySelector<HTMLElement>(`[data-whale-key="${visKey1}"]`)!
   assert.ok(
     Math.hypot(Number.parseFloat(settledVis.style.left) - vis2StartX, Number.parseFloat(settledVis.style.top) - vis2StartY) >= 20,
     'panel switch mid-glide commits destination instead of snapping back',
