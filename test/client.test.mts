@@ -207,6 +207,8 @@ test('preferences persist, sync across tabs, handle storage failure, and validat
 
   assert.equal(store.set('skin', 'sticker-whale'), true)
   assert.equal(store.set('zone', 'dock'), true)
+  assert.equal(store.set('maxVisible', 1), true)
+  assert.equal(storage.getItem(plugin.PREF_KEYS.maxVisible), '1')
   assert.equal(store.set('maxVisible', 8), true)
   assert.equal(storage.getItem(plugin.PREF_KEYS.maxVisible), '8')
   assert.equal(store.set('maxVisible', 'unlimited'), true)
@@ -219,9 +221,11 @@ test('preferences persist, sync across tabs, handle storage failure, and validat
 
   // Simulate cross-tab update & invalid cadence fallback
   storage.setItem(plugin.PREF_KEYS.zone, 'free')
+  storage.setItem(plugin.PREF_KEYS.maxVisible, '1')
   storage.setItem(plugin.PREF_KEYS.casualVisit, 'long')
   for (const l of listeners) l({ key: plugin.PREF_KEYS.zone } as StorageEvent)
   assert.equal(store.getSnapshot().zone, 'free')
+  assert.equal(store.getSnapshot().maxVisible, 1)
   assert.equal(store.getSnapshot().casualVisit, 'long')
   storage.setItem(plugin.PREF_KEYS.casualVisit, 'invalid-range')
   for (const l of listeners) l({ key: plugin.PREF_KEYS.casualVisit } as StorageEvent)
@@ -308,6 +312,8 @@ test('layout respects pointer guard, inward facing, narrow cap, and resize clamp
   assert.equal(plugin.facingForPosition(WIDE_GEOM.safeRight - 10, WIDE_GEOM), 'left')
   assert.equal(plugin.facingForPosition(WIDE_GEOM.safeLeft + 10, WIDE_GEOM), 'right')
 
+  assert.equal(plugin.effectiveMaxVisible(1, WIDE_GEOM), 1)
+  assert.equal(plugin.effectiveMaxVisible(1, NARROW_GEOM), 1)
   assert.equal(plugin.effectiveMaxVisible(8, WIDE_GEOM), 8)
   assert.equal(plugin.effectiveMaxVisible(8, NARROW_GEOM), 2)
   assert.equal(plugin.effectiveMaxVisible('unlimited', WIDE_GEOM), Infinity)
@@ -1108,6 +1114,34 @@ test('casual visitor lifecycle schedules random visits, enforces click guard, di
   assert.equal(visitor?.phase, 'feedback-petted')
   assert.equal(visitor?.pettedOnExit, true)
   test.mock.timers.tick(450)
+  test.mock.timers.tick(700)
+
+  // maxVisible=1 keeps only one active whale: a floating visitor yields when a request arrives,
+  // and both scheduled and manual visitor summons wait until the active request clears.
+  const singlePrefs = { ...shortPrefs, maxVisible: 1 as const }
+  life.sync({ feed: makeFeed([]), prefs: singlePrefs, geom: WIDE_GEOM, currentSessionId: undefined, surfaceReady: true })
+  life.summonVisitor()
+  test.mock.timers.tick(400)
+  assert.deepEqual(life.getSnapshot().whales.map(w => w.kind), ['visitor'])
+  life.sync({
+    feed: makeFeed([makeRow('solo-1'), makeRow('solo-2')]),
+    prefs: singlePrefs, geom: WIDE_GEOM, currentSessionId: undefined, surfaceReady: true,
+  })
+  assert.equal(life.getSnapshot().whales.filter(w => w.kind === 'request').length, 1)
+  assert.equal(life.getSnapshot().queuedCount, 1)
+  assert.equal(life.getSnapshot().whales.find(w => w.kind === 'visitor')?.phase, 'feedback-external')
+  test.mock.timers.tick(150)
+  test.mock.timers.tick(700)
+  assert.deepEqual(life.getSnapshot().whales.map(w => w.key), ['approvals:solo-1'])
+
+  // Summoning while a request occupies the single slot holds off until requests clear
+  life.summonVisitor()
+  assert.equal(life.getSnapshot().whales.some(w => w.kind === 'visitor'), false)
+  life.sync({ feed: makeFeed([]), prefs: singlePrefs, geom: WIDE_GEOM, currentSessionId: undefined, surfaceReady: true })
+  assert.ok(life.getSnapshot().whales.some(w => w.kind === 'visitor'), 'queued summon surfaces once single slot clears')
+  test.mock.timers.tick(400)
+  life.dismissVisitor(plugin.VISITOR_WHALE_KEY)
+  test.mock.timers.tick(150)
   test.mock.timers.tick(700)
 
   // Disabling casual visits while a visitor is floating dives it silently without happy exit

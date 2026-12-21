@@ -371,16 +371,24 @@ export function createWhaleLifecycle(options: {
       return false
     }
 
+    const cap = effectiveMaxVisible(prefs.maxVisible, geom)
+
     if (existing) {
       clearVisitorTimer()
       visitorDue = false
-      if (!isExiting(existing.phase)) visitorSummoned = false
+      if (!isExiting(existing.phase)) {
+        visitorSummoned = false
+        if (cap === 1 && existing.kind === 'visitor' && liveRequestCount() > 0) {
+          existing.pettedOnExit = false
+          beginExit(existing, 'feedback-external', false)
+          return true
+        }
+      }
       return false
     }
 
     if (visitorSummoned || (cadence !== 'off' && visitorDue)) {
-      const cap = effectiveMaxVisible(prefs.maxVisible, geom)
-      if (!surfaceReady || (!visitorSummoned && liveRequestCount() >= cap)) {
+      if (!surfaceReady || (liveRequestCount() >= cap && (cap === 1 || !visitorSummoned))) {
         clearVisitorTimer()
         return false
       }
