@@ -316,15 +316,19 @@ ${liftRules(`${IDLE_FLOAT} .dwp-btn:focus-visible`)}
   .dwp-whale, .dwp-btn, .dwp-hover-layer, .dwp-sprite, .dwp-peek, .dwp-visitor-tip, .dwp-buoy, .dwp-active-halo, .dwp-water-back, .dwp-water-front { transition-duration: 140ms !important; }
   .dwp-hover-layer { transition-timing-function: ease !important; }
   .dwp-flip { transition: none !important; }
-  .dwp-whale[data-phase="floating"] .dwp-body, .dwp-whale[data-phase="floating"] .dwp-breathe-ring, .dwp-badge-bob, .dwp-drop { animation: none !important; }
+  .dwp-whale[data-phase="floating"] .dwp-body, .dwp-whale[data-phase="floating"] .dwp-breathe-ring, .dwp-badge-bob, .dwp-drop,
+  .dwp-shore[data-phase="floating"] .dwp-shore-body, .dwp-shore-body[data-react] { animation: none !important; }
   .dwp-sub-refract { filter: blur(0.65px) saturate(1.12); }
-  .dwp-whale[data-phase="emerging"] .dwp-body { animation: dwp-reduced-in 140ms ease-out forwards !important; }
+  .dwp-whale[data-phase="emerging"] .dwp-body,
+  .dwp-shore[data-phase="emerging"] .dwp-shore-body { animation: dwp-reduced-in 140ms ease-out forwards !important; }
   .dwp-whale[data-phase="feedback-petted"] .dwp-body { animation: none !important; transform: translateY(-2px); }
   .dwp-whale[data-phase="diving"] .dwp-body,
-  .dwp-whale[data-phase="diving"][data-petted-exit="true"] .dwp-body { animation: dwp-reduced-out 140ms ease-out forwards !important; }
+  .dwp-whale[data-phase="diving"][data-petted-exit="true"] .dwp-body,
+  .dwp-shore[data-phase="diving"] .dwp-shore-body { animation: dwp-reduced-out 140ms ease-out forwards !important; }
   .dwp-tap-layer[data-react] { animation: none !important; }
   .dwp-eye-patch { opacity: 0 !important; }
-  .dwp-ring { animation-duration: 240ms !important; }
+  .dwp-ring, .dwp-shore-ring { animation-duration: 240ms !important; }
+  .dwp-shore-pill { animation: dwp-reduced-in 140ms ease-out both !important; transition-duration: 120ms !important; }
 }
 @keyframes dwp-reduced-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes dwp-reduced-out { from { opacity: 1; transform: translateY(0); } to { opacity: 0; transform: translateY(6px); } }
@@ -374,7 +378,7 @@ ${liftRules(`${IDLE_FLOAT} .dwp-btn:focus-visible`)}
 .dwp-shore-body[data-react="a"] { animation: dwp-pet-squish-a 320ms cubic-bezier(0.22, 1, 0.36, 1) !important; }
 .dwp-shore-body[data-react="b"] { animation: dwp-pet-squish-b 320ms cubic-bezier(0.22, 1, 0.36, 1) !important; }
 
-.dwp-shore-sprite-box { position: relative; width: 48px; height: 48px; margin: 0 auto; transform: translateY(2px); pointer-events: none; }
+.dwp-shore-sprite-box { width: 48px; height: 48px; margin: 0 auto; transform: translateY(2px); }
 .dwp-shore-sprite { display: block; width: 48px; height: 48px; margin: 0 auto; object-fit: contain; pointer-events: none; -webkit-user-drag: none; filter: drop-shadow(0 2px 5px rgba(15, 23, 42, 0.16)); transform: translateY(2px); }
 .dwp-shore-sprite-box > .dwp-shore-sprite { transform: none; }
 .dwp-shore-sprite-custom { width: 44px; height: 44px; border-radius: 10px; }
@@ -438,14 +442,6 @@ ${liftRules(`${IDLE_FLOAT} .dwp-btn:focus-visible`)}
 @keyframes dwp-shore-dive { 0% { transform: translateY(0) scale(1); opacity: 1; } 28% { transform: translateY(-3px) scale(1.04, 0.95); opacity: 1; } 100% { transform: translateY(32px) scale(0.84, 1.12); opacity: 0; } }
 @keyframes dwp-shore-bubble-in { from { opacity: 0; transform: translateX(8px) translateY(3px) scale(0.92); } to { opacity: 1; transform: translateX(0) translateY(0) scale(1); } }
 @keyframes dwp-shore-bubbles-out { from { opacity: 1; transform: translateY(0); } to { opacity: 0; transform: translateY(4px) scale(0.96); } }
-
-@media (prefers-reduced-motion: reduce) {
-  .dwp-shore[data-phase="floating"] .dwp-shore-body,
-  .dwp-shore-body[data-react] { animation: none !important; }
-  .dwp-shore[data-phase="emerging"] .dwp-shore-body { animation: dwp-reduced-in 140ms ease-out forwards !important; }
-  .dwp-shore[data-phase="diving"] .dwp-shore-body { animation: dwp-reduced-out 140ms ease-out forwards !important; }
-  .dwp-shore-pill { animation: dwp-reduced-in 140ms ease-out both !important; transition-duration: 120ms !important; }
-}
 `
 
 export const SETTINGS_EXTRA_STYLES = `

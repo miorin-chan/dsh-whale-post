@@ -66,7 +66,7 @@ export interface HubBridge {
   dispose(): void
 }
 
-function isReadable(v: unknown): v is ReadableSource<unknown> {
+export function isReadable(v: unknown): v is ReadableSource<unknown> {
   return typeof v === 'object' && v !== null
     && typeof (v as Record<string, unknown>).getSnapshot === 'function'
     && typeof (v as Record<string, unknown>).subscribe === 'function'

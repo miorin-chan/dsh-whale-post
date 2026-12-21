@@ -17,7 +17,7 @@ import {
 import type { PreferencesStore, WhalePreferences } from './preferences.js'
 import { ShoreWhale } from './shore-whale.js'
 import type { SoundEngine } from './sound.js'
-import { STICKER_WHALE_SPRITE, WHALE_GIRL_EYES, WHALE_GIRL_SPRITE } from './sprites.js'
+import { EYE_PATCH_ENTRIES, resolveWhaleSprite } from './sprites.js'
 import { OVERLAY_STYLES } from './styles.js'
 import { createEyeBlinkController, type EyeBlinkController } from './whale-blink.js'
 import {
@@ -42,7 +42,6 @@ const DRAG_THRESHOLD_PX = 6
 const LEFT_PET_DELAY_MS = 210
 const HOVER_HINT_DELAY_MS = 2000
 const HOVER_STILL_PX = 3
-const EYE_PATCH_ENTRIES = Object.entries(WHALE_GIRL_EYES)
 const HEART_PATH = 'M0 3.2C-.4 2.7-5.2-.3-5.2-3.1-5.2-4.9-3.8-6.1-2.2-6.1-1.1-6.1-.3-5.5 0-4.7.3-5.5 1.1-6.1 2.2-6.1 3.8-6.1 5.2-4.9 5.2-3.1 5.2-.3.4 2.7 0 3.2Z'
 const raf = (fn: FrameRequestCallback): number =>
   typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function'
@@ -55,12 +54,6 @@ const caf = (id: number): void => {
 
 const selectMainSessionId = (state: SessionListState): string | undefined =>
   Object.values(state.byId).find(s => (s.retainedBy.mainView ?? 0) > 0)?.id
-
-function resolveSprite(prefs: WhalePreferences): { src: string; custom: boolean; blinkable: boolean } {
-  if (prefs.skin === 'sticker-whale') return { src: STICKER_WHALE_SPRITE, custom: false, blinkable: false }
-  if (prefs.skin === 'custom' && prefs.customImage) return { src: prefs.customImage.dataUrl, custom: true, blinkable: false }
-  return { src: WHALE_GIRL_SPRITE, custom: false, blinkable: true }
-}
 
 function StarSparkle({ className }: { className: string }) {
   return (
@@ -391,7 +384,7 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, t, onActivate, onRefreshGe
     triggerTapSquish()
   }, [whale.tapTick])
 
-  const sprite = resolveSprite(prefs)
+  const sprite = resolveWhaleSprite(prefs)
 
   useEffect(() => {
     if (!sprite.blinkable) return
@@ -806,7 +799,7 @@ export function PondOverlay({ ctx, bridge, phrasesBridge, prefsStore, sound, vis
     () => (phrasesBridge ? phrasesBridge.connection.getSnapshot() : NO_PHRASES_CONN),
   )
   const inConversation = usePanelInfo((state: PanelInfo) => state.activePanelId === null)
-  const hasShoreService = inConversation && !!phrasesBridge && !!phrasesConn.service
+  const shoreService = inConversation && phrasesBridge ? phrasesConn.service : null
   const lifecycle = useMemo(() => createWhaleLifecycle({
     onSound: cue => sound.play(cue, prefsStore.getSnapshot().soundEnabled),
   }), [sound, prefsStore])
@@ -829,7 +822,7 @@ export function PondOverlay({ ctx, bridge, phrasesBridge, prefsStore, sound, vis
     },
   )
   const visible = inConversation && (!!hub || visitorActiveWhenNoHub)
-  const needPrefs = visible || hasShoreService
+  const needPrefs = visible || !!shoreService
   const prefs = useSyncExternalStore(needPrefs ? prefsStore.subscribe : noSubscription,
     () => needPrefs ? prefsStore.getSnapshot() : null)
 
@@ -956,7 +949,7 @@ export function PondOverlay({ ctx, bridge, phrasesBridge, prefsStore, sound, vis
   }, [ctx, lifecycle, bridge, hub, prefsStore, sound, visitorSignal, visible])
 
   const renderPond = !!prefs && !!pond && !!geom
-  const renderShore = !!prefs && hasShoreService && !!phrasesBridge && !!phrasesConn.service
+  const renderShore = !!prefs && !!shoreService && !!phrasesBridge
   if (!renderPond && !renderShore) return null
   const hasBuoy = renderPond && (pond.queuedCount > 0 || pond.dismissedCount > 0)
 
@@ -1044,11 +1037,10 @@ export function PondOverlay({ ctx, bridge, phrasesBridge, prefsStore, sound, vis
       )}
       {renderShore && (
         <ShoreWhale
-          service={phrasesConn.service}
+          service={shoreService}
           bridge={phrasesBridge}
           prefs={prefs}
           sound={sound}
-          inConversation={inConversation}
           t={t}
         />
       )}

@@ -1,12 +1,11 @@
 /** Structural runtime bridge to optional `quickPhrases` v1 service (no static package dependency). */
 
-import type { ReadableSource } from './hub-client.js'
+import { isReadable, type ReadableSource } from './hub-client.js'
 
 export const QUICK_PHRASES_SERVICE = 'quickPhrases'
 
 export interface QuickPhraseItem {
   readonly id: string
-  readonly label: string
   readonly displayLabel: string
   readonly text: string
 }
@@ -14,8 +13,6 @@ export interface QuickPhraseItem {
 export interface QuickPhrasesStateSnapshot {
   readonly phrases: readonly QuickPhraseItem[]
   readonly handoffEnabled: boolean
-  readonly writable: boolean
-  readonly presenterCount: number
 }
 
 export interface ActiveComposerSnapshot {
@@ -52,12 +49,6 @@ export interface PhrasesBridge {
   dispose(): void
 }
 
-function isReadable(value: unknown): value is ReadableSource<unknown> {
-  return typeof value === 'object' && value !== null
-    && typeof (value as Record<string, unknown>).getSnapshot === 'function'
-    && typeof (value as Record<string, unknown>).subscribe === 'function'
-}
-
 export function isCompatibleQuickPhrases(value: unknown): value is CompatibleQuickPhrases {
   if (typeof value !== 'object' || value === null) return false
   const record = value as Record<string, unknown>
@@ -89,15 +80,15 @@ export function createPhrasesBridge(): PhrasesBridge {
     try { fn?.() } catch {}
   }
 
+  const subscribeSet = (set: Set<() => void>) => (listener: () => void) => {
+    if (disposed) return () => {}
+    set.add(listener)
+    return () => { set.delete(listener) }
+  }
+
   return {
-    connection: {
-      getSnapshot: () => state,
-      subscribe(listener) {
-        if (disposed) return () => {}
-        listeners.add(listener)
-        return () => { listeners.delete(listener) }
-      },
-    },
+    connection: { getSnapshot: () => state, subscribe: subscribeSet(listeners) },
+    onSummon: subscribeSet(summonListeners),
     attach(candidate) {
       if (disposed) return () => {}
       const id = ++token
@@ -106,8 +97,7 @@ export function createPhrasesBridge(): PhrasesBridge {
         unregisterPresenter = candidate.registerPresenter({
           id: 'dsh-whale-post',
           onSummon() {
-            if (disposed) return
-            for (const listener of [...summonListeners]) listener()
+            if (!disposed) for (const listener of [...summonListeners]) listener()
           },
         })
         emit({ status: 'connected', service: candidate })
@@ -119,11 +109,6 @@ export function createPhrasesBridge(): PhrasesBridge {
         clearPresenter()
         emit({ status: 'missing', service: null })
       }
-    },
-    onSummon(listener) {
-      if (disposed) return () => {}
-      summonListeners.add(listener)
-      return () => { summonListeners.delete(listener) }
     },
     dispose() {
       if (disposed) return

@@ -1652,11 +1652,17 @@ test('shore whale controller handles pause/send-approach auto-surfacing, resume-
   advance(plugin.SHORE_EMERGE_MS)
   assert.equal(ctrl.getSnapshot().phase, 'floating')
 
-  // Clicking a phrase bubble keeps whale floating and plays tap sound
+  // Clicking a phrase bubble keeps whale floating and plays tap sound; petting triggers pet reaction
   ctrl.recordToggle('added', 3)
   ctrl.sync({ enabled: true, surfaceReady: true, hasPhrases: true, composer: makeComposer({ hasDraft: true, draft: '帮我检查一下登录流程\n\n精简实现', draftRev: 3, lastEditAt: clock }) })
   assert.equal(ctrl.getSnapshot().phase, 'floating')
   assert.equal(sounds.at(-1), 'tap')
+
+  const tickBeforePet = ctrl.getSnapshot().reactTick
+  ctrl.pet()
+  assert.equal(ctrl.getSnapshot().reactTick, tickBeforePet + 1)
+  assert.equal(ctrl.getSnapshot().lastAction, 'pet')
+  assert.equal(sounds.at(-1), 'pet')
 
   // Resuming typing while not hovering bubbles gently retreats without locking out future pause
   clock += 400
@@ -1808,9 +1814,17 @@ test('shore whale renders in PondOverlay without Activity Hub, toggles phrases, 
   await act(async () => { summonCb?.() })
   const shore = mount.querySelector('[data-dsh-whale-shore]')
   assert.ok(shore, 'shore whale mounts inside PondOverlay without Activity Hub')
+  assert.ok(shore.querySelector('.dwp-sprite-box.dwp-shore-sprite-box'), 'eye container shares .dwp-sprite-box for [data-eye] blink selectors')
   const pill = mount.querySelector<HTMLButtonElement>('[data-shore-phrase="p1"]')!
   assert.ok(pill)
   assert.equal(pill.textContent, '精简复查')
+
+  // Petting the shore avatar triggers a temporary data-react animation that clears cleanly
+  const avatar = shore.querySelector<HTMLButtonElement>('.dwp-shore-avatar')!
+  await act(async () => { avatar.click() })
+  assert.ok(shore.querySelector('.dwp-shore-body')?.getAttribute('data-react'))
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 380)) })
+  assert.equal(shore.querySelector('.dwp-shore-body')?.getAttribute('data-react'), null)
 
   await act(async () => { pill.click() })
   assert.deepEqual(toggles, ['p1'])
