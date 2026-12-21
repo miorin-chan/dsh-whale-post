@@ -51,8 +51,7 @@ const EN = {
   buoyOpenHub: 'Open Activity hub to view all waiting items',
   openSessionHint: 'Open session', fromSession: 'from', pendingFallback: 'Pending item',
   shoreAriaLabel: 'Quick phrases',
-  shoreWhaleAria: 'On-duty whale with quick phrases, hover for bubbles or right-click to dive',
-  shoreWhaleHint: 'Hover for bubbles · Click to pet · Right-click to dive',
+  shoreWhaleAria: 'Quick-phrases whale, hover for bubbles, click to pet, double-click to pat, right-click to dive',
 } as const
 
 export type LabelKey = keyof typeof EN
@@ -105,8 +104,7 @@ export const LABELS: Record<LocaleCode, Record<LabelKey, string>> = {
     buoyRecall: '召回暂潜的大肥鱼', buoyOpenHub: '展开侧栏中控台查看全部待处理项',
     openSessionHint: '打开会话', fromSession: '来自', pendingFallback: '待处理事项',
     shoreAriaLabel: '常用附言',
-    shoreWhaleAria: '值守常用附言的小鲸鱼，悬停吐出圆泡，右键潜走',
-    shoreWhaleHint: '悬停出泡 · 单击摸摸 · 右键潜走',
+    shoreWhaleAria: '常用附言小鲸鱼，悬停吐出圆泡，单击摸摸，双击拍拍，右键潜下去',
   },
   ja: {
     heading: 'クジラ便り',
@@ -147,8 +145,7 @@ export const LABELS: Record<LocaleCode, Record<LabelKey, string>> = {
     buoyRecall: '潜らせたクジラを水面へ戻す', buoyOpenHub: 'アクティビティハブを開いてすべて表示',
     openSessionHint: 'セッションを開く', fromSession: '送信元', pendingFallback: '対応待ち項目',
     shoreAriaLabel: '定型フレーズ',
-    shoreWhaleAria: '常駐の定型フレーズ小鯨、ホバーでバブル表示・右クリックで潜る',
-    shoreWhaleHint: 'ホバーでバブル · クリックでなでる · 右クリックで潜る',
+    shoreWhaleAria: '定型フレーズのクジラ、ホバーでバブル表示・クリックでなで・ダブルクリックでぽんぽん・右クリックで潜る',
   },
   de: {
     heading: 'Walpost',
@@ -189,8 +186,7 @@ export const LABELS: Record<LocaleCode, Record<LabelKey, string>> = {
     buoyRecall: 'Ausgeblendete Wale wieder auftauchen lassen', buoyOpenHub: 'Aktivitätszentrale öffnen',
     openSessionHint: 'Sitzung öffnen', fromSession: 'aus', pendingFallback: 'Offener Eintrag',
     shoreAriaLabel: 'Schnellphrasen',
-    shoreWhaleAria: 'Bleibender Wal für Schnellphrasen, Hovern für Blasen, Rechtsklick zum Abtauchen',
-    shoreWhaleHint: 'Hovern: Blasen · Klick: streicheln · Rechtsklick: abtauchen',
+    shoreWhaleAria: 'Schnellphrasen-Wal, Hovern für Blasen, Klick zum Streicheln, Doppelklick zum Tätscheln, Rechtsklick zum Abtauchen',
   },
   es: {
     heading: 'Correo ballena',
@@ -231,8 +227,7 @@ export const LABELS: Record<LocaleCode, Record<LabelKey, string>> = {
     buoyRecall: 'Traer de vuelta las ballenas sumergidas', buoyOpenHub: 'Abrir el centro de actividad',
     openSessionHint: 'Abrir sesión', fromSession: 'de', pendingFallback: 'Elemento pendiente',
     shoreAriaLabel: 'Frases rápidas',
-    shoreWhaleAria: 'Ballenita fija de frases rápidas, pasa encima para ver burbujas o clic derecho para sumergir',
-    shoreWhaleHint: 'Pasar: burbujas · Clic: acariciar · Clic der.: sumergir',
+    shoreWhaleAria: 'Ballena de frases rápidas, pasa encima para burbujas, clic para acariciar, doble clic para palmadita, clic derecho para sumergir',
   },
   fr: {
     heading: 'Courrier baleine',
@@ -273,8 +268,7 @@ export const LABELS: Record<LocaleCode, Record<LabelKey, string>> = {
     buoyRecall: 'Faire remonter les baleines masquées', buoyOpenHub: 'Ouvrir le centre d’activité',
     openSessionHint: 'Ouvrir la session', fromSession: 'depuis', pendingFallback: 'Élément en attente',
     shoreAriaLabel: 'Phrases rapides',
-    shoreWhaleAria: 'Petite baleine de garde pour phrases rapides, survol pour les bulles, clic droit pour plonger',
-    shoreWhaleHint: 'Survol : bulles · Clic : caresser · Clic droit : plonger',
+    shoreWhaleAria: 'Baleine de phrases rapides, survol pour les bulles, clic pour caresser, double-clic pour tapoter, clic droit pour plonger',
   },
   pt: {
     heading: 'Correio baleia',
@@ -315,8 +309,7 @@ export const LABELS: Record<LocaleCode, Record<LabelKey, string>> = {
     buoyRecall: 'Trazer de volta as baleias ocultas', buoyOpenHub: 'Abrir a central de atividades',
     openSessionHint: 'Abrir sessão', fromSession: 'de', pendingFallback: 'Item pendente',
     shoreAriaLabel: 'Frases rápidas',
-    shoreWhaleAria: 'Baleiazinha fixa de frases rápidas, passe o mouse para bolhas ou botão direito para mergulhar',
-    shoreWhaleHint: 'Passar: bolhas · Clique: acariciar · Botão dir.: mergulhar',
+    shoreWhaleAria: 'Baleia de frases rápidas, passe o mouse para bolhas, clique para carinho, duplo clique para tapinha, botão direito para mergulhar',
   },
   ru: {
     heading: 'Китовая почта',
@@ -357,7 +350,6 @@ export const LABELS: Record<LocaleCode, Record<LabelKey, string>> = {
     buoyRecall: 'Вернуть скрытых китов на поверхность', buoyOpenHub: 'Открыть центр активности',
     openSessionHint: 'Открыть сессию', fromSession: 'из', pendingFallback: 'Ожидающий запрос',
     shoreAriaLabel: 'Быстрые фразы',
-    shoreWhaleAria: 'Дежурный китёнок с быстрыми фразами: наведение — пузырьки, ПКМ — нырнуть',
-    shoreWhaleHint: 'Наведение: пузырьки · Клик: погладить · ПКМ: нырнуть',
+    shoreWhaleAria: 'Кит с быстрыми фразами: наведение — пузырьки, клик — погладить, двойной — похлопать, ПКМ — нырнуть',
   },
 }

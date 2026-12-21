@@ -1796,87 +1796,80 @@ test('phrases bridge validates quickPhrases v1, registers presenter, and forward
   bridge.dispose()
 })
 
-test('shore whale controller stays persistently on duty until right-clicked and preserves duty across menu/panel hides', () => {
-  let clock = 10_000
-  let nextId = 1
-  const timers = new Map<number, { at: number; fn: () => void }>()
+test('phrases whale shares unified whale lifecycle (free move, pet, pat, happy dive) and stays independent of casual visits', test => {
+  test.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 10_000 })
   const sounds: SoundCue[] = []
-  const ctrl = plugin.createShoreWhaleController({
+  const life = plugin.createWhaleLifecycle({
+    now: () => Date.now(),
+    random: () => 0.4,
     onSound: cue => sounds.push(cue),
-    setTimer: (fn, ms) => {
-      const id = nextId++
-      timers.set(id, { at: clock + ms, fn })
-      return id as unknown as ReturnType<typeof setTimeout>
-    },
-    clearTimer: id => { timers.delete(id as unknown as number) },
   })
-  const advance = (ms: number) => {
-    clock += ms
-    for (const [id, item] of [...timers.entries()]) {
-      if (item.at <= clock) {
-        timers.delete(id)
-        item.fn()
-      }
-    }
-  }
 
-  // Does not auto-surface on its own before corner summon
-  ctrl.sync({ enabled: true, surfaceReady: true, hasPhrases: true, menuOpen: false, hasComposer: true })
-  advance(3000)
-  assert.equal(ctrl.getSnapshot().phase, 'hidden')
-  assert.equal(ctrl.getSnapshot().onDuty, false)
+  // Does not auto-surface before glowing-corner summon
+  life.sync({ feed: null, prefs: plugin.DEFAULT_PREFERENCES, geom: WIDE_GEOM, currentSessionId: undefined, surfaceReady: true, phrasesEnabled: true })
+  test.mock.timers.tick(3000)
+  assert.equal(life.getSnapshot().whales.length, 0)
 
-  // Grazing glowing corner summons persistent on-duty whale; re-summoning stays calm
-  ctrl.summon()
-  assert.equal(ctrl.getSnapshot().phase, 'emerging')
-  assert.equal(ctrl.getSnapshot().onDuty, true)
+  // Corner summon spawns a real kind='phrases' whale near the corner hint; re-summon stays calm without duplicating
+  life.summonPhrases({ x: 980, y: 620 })
+  const w1 = life.getSnapshot().whales.find(w => w.key === plugin.PHRASES_WHALE_KEY)
+  assert.ok(w1 && w1.kind === 'phrases' && w1.phase === 'emerging')
   assert.equal(sounds.at(-1), 'emerge')
-  advance(plugin.SHORE_EMERGE_MS)
-  assert.equal(ctrl.getSnapshot().phase, 'floating')
+  test.mock.timers.tick(plugin.DEFAULT_TIMINGS.emergeSettleMs + 20)
+  assert.equal(life.getSnapshot().whales[0]?.phase, 'floating')
 
-  const soundCount = sounds.length
-  ctrl.summon()
-  assert.equal(ctrl.getSnapshot().phase, 'floating')
-  assert.equal(sounds.length, soundCount)
+  const countBeforeResummon = sounds.length
+  life.summonPhrases({ x: 980, y: 620 })
+  assert.equal(life.getSnapshot().whales.length, 1)
+  assert.equal(sounds.length, countBeforeResummon)
+  assert.equal(life.getSnapshot().ripples.at(-1)?.kind, 'hover')
 
-  // Apply & pet reactions bump reactTick and play sound without dismissing whale
-  ctrl.recordApply('added')
-  assert.equal(ctrl.getSnapshot().lastAction, 'added')
+  // Supports full playful whale actions: free drag move, bubble tap, single-click pet, double-click pat
+  life.moveWhale(plugin.PHRASES_WHALE_KEY, { x: 340, y: 260 }, WIDE_GEOM, true)
+  const moved = life.getSnapshot().whales[0]!
+  assert.equal(moved.pinnedByUser, true)
+  assert.equal(moved.slot.x, 340)
+  assert.equal(moved.slot.y, 260)
+
+  life.tapWhale(plugin.PHRASES_WHALE_KEY)
+  assert.equal(life.getSnapshot().whales[0]?.tapTick, 1)
   assert.equal(sounds.at(-1), 'tap')
 
-  const tickBeforePet = ctrl.getSnapshot().reactTick
-  ctrl.pet()
-  assert.equal(ctrl.getSnapshot().reactTick, tickBeforePet + 1)
-  assert.equal(ctrl.getSnapshot().lastAction, 'pet')
+  assert.equal(life.petWhale(plugin.PHRASES_WHALE_KEY), true)
   assert.equal(sounds.at(-1), 'pet')
+  assert.equal(life.patWhale(plugin.PHRASES_WHALE_KEY), true)
+  assert.equal(sounds.at(-1), 'pat')
 
-  // Opening trigger menu or leaving conversation hides temporarily while keeping onDuty true
-  ctrl.sync({ enabled: true, surfaceReady: true, hasPhrases: true, menuOpen: true, hasComposer: true })
-  assert.equal(ctrl.getSnapshot().phase, 'diving')
-  assert.equal(ctrl.getSnapshot().onDuty, true)
-  advance(plugin.SHORE_DIVE_MS)
-  assert.equal(ctrl.getSnapshot().phase, 'hidden')
+  // Turning off casualVisit or syncing visitors never dismisses the phrases whale
+  life.sync({
+    feed: null,
+    prefs: { ...plugin.DEFAULT_PREFERENCES, casualVisit: 'off', singleVisitor: true },
+    geom: WIDE_GEOM, currentSessionId: undefined, surfaceReady: true, phrasesEnabled: true,
+  })
+  assert.equal(life.getSnapshot().whales.filter(w => w.kind === 'phrases').length, 1)
 
-  ctrl.sync({ enabled: true, surfaceReady: true, hasPhrases: true, menuOpen: false, hasComposer: true })
-  assert.equal(ctrl.getSnapshot().phase, 'emerging')
-  advance(plugin.SHORE_EMERGE_MS)
-  assert.equal(ctrl.getSnapshot().phase, 'floating')
+  // Right-click dives happily when petted/patted, then removes whale until re-summoned
+  life.dismissVisitor(plugin.PHRASES_WHALE_KEY)
+  const exiting = life.getSnapshot().whales[0]!
+  assert.equal(exiting.phase, 'feedback-petted')
+  assert.equal(exiting.kind === 'phrases' && exiting.pettedOnExit, true)
+  test.mock.timers.tick(plugin.DEFAULT_TIMINGS.pettedHoldMs + 10)
+  test.mock.timers.tick(plugin.DEFAULT_TIMINGS.diveDurationMs + 10)
+  assert.equal(life.getSnapshot().whales.length, 0)
+  assert.equal(sounds.at(-1), 'happy-dive')
 
-  // Only explicit dismiss (right-click) clears onDuty and dives away
-  ctrl.dismiss()
-  assert.equal(ctrl.getSnapshot().onDuty, false)
-  assert.equal(ctrl.getSnapshot().phase, 'diving')
-  assert.equal(sounds.at(-1), 'dive')
-  advance(plugin.SHORE_DIVE_MS)
-  assert.equal(ctrl.getSnapshot().phase, 'hidden')
+  // Re-summon works cleanly and disabling phrases handoff calmly dives it away
+  life.summonPhrases({ x: 980, y: 620 })
+  assert.equal(life.getSnapshot().whales.length, 1)
+  life.sync({ feed: null, prefs: plugin.DEFAULT_PREFERENCES, geom: WIDE_GEOM, currentSessionId: undefined, surfaceReady: true, phrasesEnabled: false })
+  test.mock.timers.tick(plugin.DEFAULT_TIMINGS.externalHoldMs + 10)
+  test.mock.timers.tick(plugin.DEFAULT_TIMINGS.diveDurationMs + 10)
+  assert.equal(life.getSnapshot().whales.length, 0)
 
-  // Stays hidden until corner summons again
-  ctrl.sync({ enabled: true, surfaceReady: true, hasPhrases: true, menuOpen: false, hasComposer: true })
-  assert.equal(ctrl.getSnapshot().phase, 'hidden')
-  ctrl.dispose()
+  life.dispose()
 })
 
-test('shore whale stays on duty in PondOverlay without Activity Hub, opens circular bubbles on hover, pops on click, and restores on undo', async t => {
+test('phrases whale renders as a regular draggable/pettable whale in PondOverlay without Activity Hub and opens circular icon bubbles on hover/focus', async t => {
   const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' })
   Object.defineProperty(dom.window.document, 'hidden', { configurable: true, get: () => false })
   const prev = {
@@ -1897,11 +1890,12 @@ test('shore whale stays on duty in PondOverlay without Activity Hub, opens circu
   let applied: string[] = []
   let draftRev = 2
   const composerListeners = new Set<() => void>()
+  const stateListeners = new Set<() => void>()
   let composerSnap = {
     sessionId: 's1' as string | null, hasDraft: true, draftRev,
     editable: true, menuOpen: false, appliedIds: applied as readonly string[], cardElement: card,
   }
-  const phrasesSnap = {
+  let phrasesSnap = {
     phrases: [
       { id: 'p1', icon: 'sparkle', iconPaths: ['M8 2L14 8L8 14L2 8Z'], label: '精简复查', displayLabel: '精简复查', text: '做完后，再回过头来检查一下我们的工作，确保实现是精简的' },
       { id: 'p2', icon: 'test', iconPaths: ['M6 2H10V13H6Z'], label: '补充测试', displayLabel: '补充测试', text: '请补充单元测试' },
@@ -1915,7 +1909,7 @@ test('shore whale stays on duty in PondOverlay without Activity Hub, opens circu
     version: 1 as const,
     state: {
       getSnapshot: () => phrasesSnap,
-      subscribe: () => () => {},
+      subscribe: (l: () => void) => { stateListeners.add(l); return () => { stateListeners.delete(l) } },
     },
     composer: {
       getSnapshot: () => composerSnap,
@@ -1978,23 +1972,26 @@ test('shore whale stays on duty in PondOverlay without Activity Hub, opens circu
     }))
   })
 
-  // Corner summon brings whale out quietly without showing bubbles yet
+  // Corner summon spawns a regular .dwp-whale (kind='phrases') without Activity Hub and without showing bubbles yet
   await act(async () => { summonCb?.() })
-  const shore = mount.querySelector<HTMLElement>('[data-dsh-whale-shore]')!
-  assert.ok(shore, 'shore whale mounts inside PondOverlay without Activity Hub')
-  assert.ok(shore.querySelector('.dwp-sprite-box.dwp-shore-sprite-box'), 'eye container shares .dwp-sprite-box for [data-eye] blink selectors')
-  assert.equal(mount.querySelector('[data-dsh-whale-shore-bubbles]'), null, 'bubbles wait for explicit hover/focus on whale')
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 400)) })
+  const whaleEl = mount.querySelector<HTMLElement>('.dwp-whale[data-whale-kind="phrases"]')!
+  assert.ok(whaleEl, 'phrases whale mounts as a unified .dwp-whale inside PondOverlay without Activity Hub')
+  assert.ok(whaleEl.querySelector('.dwp-sprite-box'), 'reuses standard whale sprite + eye blink DOM')
+  assert.equal(whaleEl.querySelector('.dwp-dismiss'), null, 'no Activity Hub close button on phrases whale')
+  assert.equal(mount.querySelector('[data-dsh-whale-phrase-bubbles]'), null, 'bubbles wait for explicit hover/focus on whale')
 
-  // Petting avatar triggers temporary data-react animation that clears cleanly
-  const avatar = shore.querySelector<HTMLButtonElement>('.dwp-shore-avatar')!
-  await act(async () => { avatar.click() })
-  assert.ok(shore.querySelector('.dwp-shore-body')?.getAttribute('data-react'))
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 380)) })
-  assert.equal(shore.querySelector('.dwp-shore-body')?.getAttribute('data-react'), null)
+  // Standard playful interactions: double-click pat works identically to casual visitor whales
+  const btn = whaleEl.querySelector<HTMLButtonElement>('.dwp-btn')!
+  await act(async () => {
+    btn.dispatchEvent(new dom.window.MouseEvent('dblclick', { bubbles: true, cancelable: true }))
+  })
+  assert.equal(whaleEl.getAttribute('data-pat-count'), '1')
+  assert.equal(whaleEl.getAttribute('data-petted'), 'true')
 
-  // Hovering/focusing the whale opens the circular icon bubbles
-  await act(async () => { avatar.focus() })
-  const bubbles = [...mount.querySelectorAll<HTMLButtonElement>('[data-shore-phrase]')]
+  // Focusing/hovering the whale opens the registered circular icon bubbles popup
+  await act(async () => { btn.focus() })
+  const bubbles = [...mount.querySelectorAll<HTMLButtonElement>('[data-dsh-whale-phrase-bubbles] [data-phrase-id]')]
   assert.equal(bubbles.length, 2)
   assert.equal(bubbles[0].getAttribute('data-icon'), 'sparkle')
 
@@ -2003,7 +2000,7 @@ test('shore whale stays on duty in PondOverlay without Activity Hub, opens circu
   assert.deepEqual(appliedLog, ['p1'])
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 260)) })
   assert.deepEqual(
-    [...mount.querySelectorAll('[data-shore-phrase]')].map(b => b.getAttribute('data-shore-phrase')),
+    [...mount.querySelectorAll('[data-dsh-whale-phrase-bubbles] [data-phrase-id]')].map(b => b.getAttribute('data-phrase-id')),
     ['p2'],
   )
 
@@ -2015,19 +2012,23 @@ test('shore whale stays on duty in PondOverlay without Activity Hub, opens circu
     emitComposer()
   })
   assert.deepEqual(
-    [...mount.querySelectorAll('[data-shore-phrase]')].map(b => b.getAttribute('data-shore-phrase')),
+    [...mount.querySelectorAll('[data-dsh-whale-phrase-bubbles] [data-phrase-id]')].map(b => b.getAttribute('data-phrase-id')),
     ['p1', 'p2'],
   )
 
-  // Right-click dives the on-duty whale
+  // Right-click dives the petted/patted phrases whale happily
   await act(async () => {
-    shore.dispatchEvent(new dom.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+    whaleEl.dispatchEvent(new dom.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
   })
-  assert.equal(mount.querySelector('[data-dsh-whale-shore]')?.getAttribute('data-phase'), 'diving')
+  assert.equal(mount.querySelector('.dwp-whale[data-whale-kind="phrases"]')?.getAttribute('data-phase'), 'feedback-petted')
+  assert.equal(mount.querySelector('.dwp-whale[data-whale-kind="phrases"]')?.getAttribute('data-petted-exit'), 'true')
 
-  // Detaching quickPhrases unmounts shore whale cleanly
-  await act(async () => { detachPhrases?.() })
-  assert.equal(mount.querySelector('[data-dsh-whale-shore]'), null)
+  // Detaching quickPhrases cleanly removes phrases service
+  await act(async () => {
+    phrasesSnap = { ...phrasesSnap, handoffEnabled: false }
+    for (const l of [...stateListeners]) l()
+    detachPhrases?.()
+  })
 
   await act(async () => { root.unmount() })
   for (const d of disposers.reverse()) d()

@@ -46,10 +46,10 @@ Open the **Whale post** detail page in **Plugins** to customize:
   until reaching the simultaneous cap.
 - **On-duty quick-phrases whale** (optional companion with `@miorin/dsh-quick-phrases`):
   when **Quick phrases** is enabled with Whale post handoff turned on,
-  grazing the glowing upper-right composer corner summons a mini whale using your chosen character and sound settings.
-  She stays on duty across typing and sending until you right-click her to dive;
-  hover over her anytime to bloom your remaining 1–4 circular icon bubbles and click one
-  to pop it onto the end of your draft without stealing focus.
+  grazing the glowing upper-right composer corner summons a regular free-roaming whale near the corner—fully draggable,
+  pettable, and pattable just like any other whale in the pond, staying on duty across typing
+  and sending until you right-click her to dive; the only difference is that hovering
+  over her blooms your remaining 1–4 circular icon bubbles to pop onto the end of your draft without stealing focus.
 
 Drag any whale (> 6 px) to nudge it across the surface.
 Right-click a pending request whale or click its hover close dot to let it dive for now without rejecting

@@ -1,6 +1,6 @@
 /** `shell.overlay` water surface: ripples, upright micro-badges, breaching whales, peek bubble, drag, and buoy. */
 
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { PanelInfo } from '@deepseek-ai/dsh-client-ui-layout/client'
@@ -8,25 +8,25 @@ import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots
 import { IconCloseOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ActivityItem, HubBridge } from './hub-client.js'
 import type { NS } from './locale.js'
-import type { PhrasesBridge } from './phrases-client.js'
+import { PhraseThoughtBubbles } from './phrase-bubbles.js'
+import type { CompatibleQuickPhrases, PhrasesBridge } from './phrases-client.js'
 import {
   buoyPosition, collectObservableLayoutBoxes, dragBounds, findMainChatAsideSlot, findReturnTarget,
   isAllowedRestPoint, measurePondGeometry, sameGeometry,
   type Point, type PondGeometry,
 } from './pond-layout.js'
 import type { PreferencesStore, WhalePreferences } from './preferences.js'
-import { ShoreWhale } from './shore-whale.js'
 import type { SoundEngine } from './sound.js'
 import { EYE_PATCH_ENTRIES, resolveWhaleSprite } from './sprites.js'
 import { OVERLAY_STYLES } from './styles.js'
 import { createEyeBlinkController, type EyeBlinkController } from './whale-blink.js'
 import {
   createWhaleLifecycle,
+  type PlayfulWhaleEntity,
   type PondRipple,
   type RequestWhaleEntity,
   type VisitorInteractionKind,
   type VisitorSignal,
-  type VisitorWhaleEntity,
   type WhaleEntity,
   type WhaleLifecycleController,
   type WhalePhase,
@@ -101,7 +101,7 @@ function WaterRippleLayer({ ripples }: { readonly ripples: readonly PondRipple[]
 }
 
 function VisitorInteractionOverlay({ whale, facing, burst }: {
-  readonly whale: VisitorWhaleEntity
+  readonly whale: PlayfulWhaleEntity
   readonly facing: 'left' | 'right'
   readonly burst: { readonly tick: number; readonly kind: VisitorInteractionKind } | null
 }) {
@@ -215,11 +215,72 @@ function WhaleBadgeOverlay({ item, phase, facing }: { readonly item: ActivityIte
   )
 }
 
-function WhaleAvatar({ whale, prefs, geom, lifecycle, t, onActivate, onRefreshGeom, registerButton }: {
+interface WhalePopupArgs<T extends WhaleEntity = WhaleEntity> {
+  readonly whale: T
+  readonly headRise: number
+  readonly bubbleStyle: CSSProperties
+  readonly hovered: boolean
+  readonly focused: boolean
+  readonly motion: 'idle' | MotionPhase
+  readonly phrasesService: CompatibleQuickPhrases | null
+  readonly lifecycle: WhaleLifecycleController
+  readonly t: PropsLocale<typeof NS>['t']
+}
+
+/** Extensible registry of what pops out above/below a whale by `whale.kind`. */
+const WHALE_POPUPS: {
+  readonly [K in WhaleEntity['kind']]: (args: WhalePopupArgs<Extract<WhaleEntity, { readonly kind: K }>>) => ReactNode
+} = {
+  request({ whale, headRise, bubbleStyle, t }) {
+    const reqItem = whale.row.item
+    const subtitle = [reqItem.subtitle, reqItem.meta || (!reqItem.ariaHasPopup ? t('openSessionHint') : '')].filter(Boolean).join(' · ')
+    return (
+      <div className="dwp-peek" data-below={whale.slot.y < 148 + Math.max(0, headRise) || undefined} style={bubbleStyle} aria-hidden="true">
+        <div className="dwp-peek-row">
+          <span className="dwp-peek-kind" data-tone={reqItem.tone === 'brand' ? 'brand' : undefined}>{reqItem.kindLabel}</span>
+          <bdi className="dwp-peek-title">{reqItem.title || t('pendingFallback')}</bdi>
+        </div>
+        {subtitle && <div className="dwp-peek-sub">{subtitle}</div>}
+        <span className="dwp-peek-dots"><span className="dwp-peek-dot-lg" /><span className="dwp-peek-dot-sm" /></span>
+      </div>
+    )
+  },
+  visitor({ whale, headRise, bubbleStyle, t }) {
+    return (
+      <div className="dwp-visitor-tip" role="tooltip" data-below={whale.slot.y < 120 + Math.max(0, headRise) || undefined} style={bubbleStyle}>
+        {t('visitorHoverHint')}
+      </div>
+    )
+  },
+  phrases({ whale, headRise, bubbleStyle, hovered, focused, motion, phrasesService, lifecycle, t }) {
+    if (!phrasesService) return null
+    const suppressed = motion !== 'idle' || (whale.phase !== 'emerging' && whale.phase !== 'floating')
+    return (
+      <PhraseThoughtBubbles
+        service={phrasesService}
+        open={hovered || focused}
+        suppressed={suppressed}
+        below={whale.slot.y < 128 + Math.max(0, headRise)}
+        style={bubbleStyle}
+        onApplied={() => lifecycle.tapWhale(whale.key)}
+        t={t}
+      />
+    )
+  },
+}
+
+function renderWhalePopup(args: WhalePopupArgs): ReactNode {
+  if (args.whale.kind === 'request') return WHALE_POPUPS.request(args as WhalePopupArgs<RequestWhaleEntity>)
+  if (args.whale.kind === 'phrases') return WHALE_POPUPS.phrases(args as WhalePopupArgs<Extract<WhaleEntity, { readonly kind: 'phrases' }>>)
+  return WHALE_POPUPS.visitor(args as WhalePopupArgs<Extract<WhaleEntity, { readonly kind: 'visitor' }>>)
+}
+
+function WhaleAvatar({ whale, prefs, geom, lifecycle, phrasesService, t, onActivate, onRefreshGeom, registerButton }: {
   readonly whale: WhaleEntity
   readonly prefs: WhalePreferences
   readonly geom: PondGeometry
   readonly lifecycle: WhaleLifecycleController
+  readonly phrasesService: CompatibleQuickPhrases | null
   readonly t: PropsLocale<typeof NS>['t']
   readonly onActivate: (whale: RequestWhaleEntity, button: HTMLButtonElement, event: MouseEvent, fromKeyboard: boolean) => void
   readonly onRefreshGeom: () => PondGeometry
@@ -423,8 +484,8 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, t, onActivate, onRefreshGe
     }
   }, [sprite.blinkable, whale.phase])
 
-  const interactionTick = whale.kind === 'visitor' ? whale.interactionTick : 0
-  const lastInteraction = whale.kind === 'visitor' ? whale.lastInteraction : null
+  const interactionTick = whale.kind !== 'request' ? whale.interactionTick : 0
+  const lastInteraction = whale.kind !== 'request' ? whale.lastInteraction : null
   useEffect(() => {
     if (interactionTick === 0 || !lastInteraction) return
     const variant = interactionTick % 2 === 1 ? 'a' : 'b'
@@ -521,15 +582,16 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, t, onActivate, onRefreshGe
   }
 
   const facing = swimFacing ?? whale.slot.facing
+  const isPlayful = whale.kind !== 'request'
   const isVisitor = whale.kind === 'visitor'
-  const visitorInteracted = isVisitor && (whale.petCount + whale.patCount) > 0
+  const playfulInteracted = isPlayful && (whale.petCount + whale.patCount) > 0
   const reqItem = whale.kind === 'request' ? whale.row.item : null
   const peekShift = Math.max(0, 140 - whale.slot.x) - Math.max(0, (whale.slot.x + 140) - geom.width)
   const scaleDelta = whale.scale - 1
   const headRise = Math.round(scaleDelta * 56)
   const footDrop = Math.round(scaleDelta * 18)
   const sideExpand = Math.round(scaleDelta * 33)
-  const bubbleStyle = {
+  const bubbleStyle: CSSProperties = {
     ['--dwp-peek-shift' as string]: `${Math.round(peekShift)}px`,
     ...(headRise ? { ['--dwp-head-rise' as string]: `${headRise}px` } : {}),
     ...(footDrop ? { ['--dwp-foot-drop' as string]: `${footDrop}px` } : {}),
@@ -537,12 +599,9 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, t, onActivate, onRefreshGe
   const dismissStyle = headRise || sideExpand
     ? { ['--dwp-head-rise' as string]: `${headRise}px`, ['--dwp-side-expand' as string]: `${sideExpand}px` }
     : undefined
-  const subtitle = reqItem
-    ? [reqItem.subtitle, reqItem.meta || (!reqItem.ariaHasPopup ? t('openSessionHint') : '')].filter(Boolean).join(' · ')
-    : ''
   const ariaLabel = reqItem
     ? [`${reqItem.kindLabel}: ${reqItem.title || t('pendingFallback')}`, reqItem.subtitle ? `${t('fromSession')} ${reqItem.subtitle}` : ''].filter(Boolean).join(', ')
-    : t('visitorAriaLabel')
+    : whale.kind === 'phrases' ? t('shoreWhaleAria') : t('visitorAriaLabel')
 
   return (
     <div
@@ -552,10 +611,10 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, t, onActivate, onRefreshGe
       data-whale-kind={whale.kind}
       data-phase={whale.phase}
       data-facing={facing}
-      data-petted={visitorInteracted || undefined}
-      data-pet-count={isVisitor ? whale.petCount : undefined}
-      data-pat-count={isVisitor ? whale.patCount : undefined}
-      data-petted-exit={(isVisitor && whale.pettedOnExit) || undefined}
+      data-petted={playfulInteracted || undefined}
+      data-pet-count={isPlayful ? whale.petCount : undefined}
+      data-pat-count={isPlayful ? whale.patCount : undefined}
+      data-petted-exit={(isPlayful && whale.pettedOnExit) || undefined}
       data-idle-hint={(isVisitor && showIdleHint) || undefined}
       data-hovered={hovered || undefined}
       data-focused={focused || undefined}
@@ -566,14 +625,14 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, t, onActivate, onRefreshGe
       onPointerEnter={(e) => {
         setHovered(true)
         if (motionRef.current === 'idle') lifecycle.hoverWhale(whale.key)
-        if (whale.kind === 'visitor') {
+        if (isVisitor) {
           actedDuringHoverRef.current = false
           hoverStillRef.current = { x: e.clientX, y: e.clientY }
           armIdleHint()
         }
       }}
       onPointerMove={(e) => {
-        if (whale.kind !== 'visitor' || actedDuringHoverRef.current || idleHintVisibleRef.current || motionRef.current !== 'idle') return
+        if (!isVisitor || actedDuringHoverRef.current || idleHintVisibleRef.current || motionRef.current !== 'idle') return
         const prev = hoverStillRef.current
         if (!prev || Math.hypot(e.clientX - prev.x, e.clientY - prev.y) >= HOVER_STILL_PX) {
           hoverStillRef.current = { x: e.clientX, y: e.clientY }
@@ -587,9 +646,22 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, t, onActivate, onRefreshGe
         actedDuringHoverRef.current = false
         setShowIdleHint(false)
       }}
+      onFocus={() => {
+        setFocused(true)
+        if (isVisitor) {
+          actedDuringHoverRef.current = false
+          armIdleHint()
+        }
+      }}
+      onBlur={(e) => {
+        if (wrapRef.current?.contains(e.relatedTarget as Node | null)) return
+        setFocused(false)
+        clearIdleHintTimer()
+        setShowIdleHint(false)
+      }}
       onContextMenu={(e) => {
         e.preventDefault()
-        if (whale.kind === 'visitor') {
+        if (isPlayful) {
           if (motionRef.current !== 'idle') return
           markHoverActed()
           clearPendingLeftPet()
@@ -599,21 +671,7 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, t, onActivate, onRefreshGe
         }
       }}
     >
-      {reqItem && (
-        <div className="dwp-peek" data-below={whale.slot.y < 148 + Math.max(0, headRise) || undefined} style={bubbleStyle} aria-hidden="true">
-          <div className="dwp-peek-row">
-            <span className="dwp-peek-kind" data-tone={reqItem.tone === 'brand' ? 'brand' : undefined}>{reqItem.kindLabel}</span>
-            <bdi className="dwp-peek-title">{reqItem.title || t('pendingFallback')}</bdi>
-          </div>
-          {subtitle && <div className="dwp-peek-sub">{subtitle}</div>}
-          <span className="dwp-peek-dots"><span className="dwp-peek-dot-lg" /><span className="dwp-peek-dot-sm" /></span>
-        </div>
-      )}
-      {isVisitor && (
-        <div className="dwp-visitor-tip" role="tooltip" data-below={whale.slot.y < 120 + Math.max(0, headRise) || undefined} style={bubbleStyle}>
-          {t('visitorHoverHint')}
-        </div>
-      )}
+      {renderWhalePopup({ whale, headRise, bubbleStyle, hovered, focused, motion, phrasesService, lifecycle, t })}
 
       <button
         ref={el => registerButton(whale.key, el)}
@@ -623,21 +681,9 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, t, onActivate, onRefreshGe
         aria-label={ariaLabel}
         aria-haspopup={reqItem?.ariaHasPopup}
         aria-expanded={reqItem?.ariaHasPopup ? reqItem.active === true : undefined}
-        onFocus={() => {
-          setFocused(true)
-          if (whale.kind === 'visitor') {
-            actedDuringHoverRef.current = false
-            armIdleHint()
-          }
-        }}
-        onBlur={() => {
-          setFocused(false)
-          clearIdleHintTimer()
-          setShowIdleHint(false)
-        }}
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') keyboard.current = true
-          else if (whale.kind === 'visitor' && (e.key === 'Escape' || e.key === 'Delete' || e.key === 'Backspace')) {
+          else if (isPlayful && (e.key === 'Escape' || e.key === 'Delete' || e.key === 'Backspace')) {
             e.preventDefault()
             markHoverActed()
             clearPendingLeftPet()
@@ -699,7 +745,7 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, t, onActivate, onRefreshGe
           if (skipClick.current) { skipClick.current = false; return }
           const fromKeyboard = keyboard.current || (e.clientX === 0 && e.clientY === 0)
           keyboard.current = false
-          if (whale.kind === 'visitor') {
+          if (isPlayful) {
             markHoverActed()
             if (fromKeyboard) {
               clearPendingLeftPet()
@@ -723,7 +769,7 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, t, onActivate, onRefreshGe
           onActivate(whale, e.currentTarget, e.nativeEvent, fromKeyboard)
         }}
         onDoubleClick={(e) => {
-          if (whale.kind !== 'visitor' || motionRef.current !== 'idle') return
+          if (!isPlayful || motionRef.current !== 'idle') return
           e.preventDefault()
           markHoverActed()
           clearPendingLeftPet()
@@ -767,7 +813,7 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, t, onActivate, onRefreshGe
                     <img className={sprite.custom ? 'dwp-sprite dwp-sprite-custom' : 'dwp-sprite'} src={sprite.src} alt="" draggable={false} />
                   )}
                 </div>
-                {whale.kind === 'visitor'
+                {whale.kind !== 'request'
                   ? <VisitorInteractionOverlay whale={whale} facing={facing} burst={burst} />
                   : <WhaleBadgeOverlay item={whale.row.item} phase={whale.phase} facing={facing} />}
               </div>
@@ -785,7 +831,7 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, t, onActivate, onRefreshGe
         </svg>
       </button>
 
-      {!isVisitor && (
+      {!isPlayful && (
         <button
           type="button"
           className="dwp-dismiss"
@@ -818,7 +864,7 @@ export function PondOverlay({ ctx, bridge, phrasesBridge, prefsStore, sound, vis
     () => (phrasesBridge ? phrasesBridge.connection.getSnapshot() : NO_PHRASES_CONN),
   )
   const inConversation = usePanelInfo((state: PanelInfo) => state.activePanelId === null)
-  const shoreService = phrasesBridge ? phrasesConn.service : null
+  const phrasesService = phrasesBridge ? phrasesConn.service : null
   const lifecycle = useMemo(() => createWhaleLifecycle({
     onSound: cue => sound.play(cue, prefsStore.getSnapshot().soundEnabled),
   }), [sound, prefsStore])
@@ -841,9 +887,8 @@ export function PondOverlay({ ctx, bridge, phrasesBridge, prefsStore, sound, vis
     },
   )
   const visible = inConversation && (!!hub || visitorActiveWhenNoHub)
-  const needPrefs = visible || !!shoreService
-  const prefs = useSyncExternalStore(needPrefs ? prefsStore.subscribe : noSubscription,
-    () => needPrefs ? prefsStore.getSnapshot() : null)
+  const prefs = useSyncExternalStore(visible ? prefsStore.subscribe : noSubscription,
+    () => visible ? prefsStore.getSnapshot() : null)
 
   const pond = useSyncExternalStore(visible ? lifecycle.subscribe : noSubscription, () => {
     if (!visible) return null
@@ -899,6 +944,12 @@ export function PondOverlay({ ctx, bridge, phrasesBridge, prefsStore, sound, vis
     let observedAside: Element | null = null
     let observedContent: Element | null = null
 
+    const readPhrasesEnabled = () => {
+      if (!phrasesService) return false
+      const st = phrasesService.state.getSnapshot()
+      return st.handoffEnabled && st.phrases.length > 0
+    }
+
     const sync = () => {
       queued = false
       if (!active || bridge.connection.getSnapshot().hub !== hub) return
@@ -908,7 +959,14 @@ export function PondOverlay({ ctx, bridge, phrasesBridge, prefsStore, sound, vis
       currentSessionId = readFilterSession()
       mainSessionId = readMainSession()
       const surfaceReady = visible && !(typeof document !== 'undefined' && document.hidden)
-      lifecycle.sync({ feed: hub?.feed.getSnapshot() ?? null, prefs, geom: layout!, currentSessionId, surfaceReady })
+      lifecycle.sync({
+        feed: hub?.feed.getSnapshot() ?? null,
+        prefs,
+        geom: layout!,
+        currentSessionId,
+        surfaceReady,
+        phrasesEnabled: readPhrasesEnabled(),
+      })
       if (surfaceReady && visitorSignal.consume()) lifecycle.summonVisitor()
     }
     const schedule = () => {
@@ -969,6 +1027,30 @@ export function PondOverlay({ ctx, bridge, phrasesBridge, prefsStore, sound, vis
     // While visible the React preference subscription already requests a sync.
     const stopPrefs = visible ? undefined : prefsStore.subscribe(schedule)
     const stopSummon = visitorSignal.subscribe(schedule)
+    const stopPhrasesState = phrasesService?.state.subscribe(schedule)
+    const stopPhrasesSummon = phrasesBridge?.onSummon(() => {
+      if (!active || !inConversation || (typeof document !== 'undefined' && document.hidden)) return
+      if (!readPhrasesEnabled()) return
+      const prefs = prefsStore.getSnapshot()
+      const nextGeom = applyLayout()
+      currentSessionId = readFilterSession()
+      mainSessionId = readMainSession()
+      lifecycle.sync({
+        feed: hub?.feed.getSnapshot() ?? null,
+        prefs,
+        geom: nextGeom,
+        currentSessionId,
+        surfaceReady: true,
+        phrasesEnabled: true,
+      })
+      const card = phrasesService?.composer.getSnapshot().cardElement
+      let hint: Point | undefined
+      if (card && card.isConnected) {
+        const r = card.getBoundingClientRect()
+        if (r.width >= 120 && r.height >= 24) hint = { x: r.right + 28, y: r.top - 22 }
+      }
+      lifecycle.summonPhrases(hint)
+    })
     const onPointer = (e: PointerEvent) => lifecycle.setPointer({ x: e.clientX, y: e.clientY })
     const onGesture = () => sound.unlock()
     window.addEventListener('resize', updateGeom)
@@ -986,6 +1068,8 @@ export function PondOverlay({ ctx, bridge, phrasesBridge, prefsStore, sound, vis
       stopSessions?.()
       stopPrefs?.()
       stopSummon()
+      stopPhrasesState?.()
+      stopPhrasesSummon?.()
       window.removeEventListener('resize', updateGeom)
       window.removeEventListener('pointermove', onPointer)
       window.removeEventListener('pointerdown', onGesture)
@@ -996,12 +1080,10 @@ export function PondOverlay({ ctx, bridge, phrasesBridge, prefsStore, sound, vis
       mo?.disconnect()
       ro?.disconnect()
     }
-  }, [ctx, lifecycle, bridge, hub, prefsStore, sound, visitorSignal, visible])
+  }, [ctx, lifecycle, bridge, hub, phrasesBridge, phrasesService, inConversation, prefsStore, sound, visitorSignal, visible])
 
-  const renderPond = !!prefs && !!pond && !!geom
-  const renderShore = !!prefs && !!shoreService && !!phrasesBridge
-  if (!renderPond && !renderShore) return null
-  const hasBuoy = renderPond && (pond.queuedCount > 0 || pond.dismissedCount > 0)
+  if (!prefs || !pond || !geom) return null
+  const hasBuoy = pond.queuedCount > 0 || pond.dismissedCount > 0
 
   const registerButton = (key: string, el: HTMLButtonElement | null) => {
     if (el) buttonsRef.current.set(key, el)
@@ -1026,13 +1108,11 @@ export function PondOverlay({ ctx, bridge, phrasesBridge, prefsStore, sound, vis
     }, row.item)
   }
 
-  const buoy = renderPond ? buoyPosition(geom, prefs.zone) : null
-  const buoyCount = renderPond ? pond.queuedCount + pond.dismissedCount : 0
-  const buoyLabel = renderPond
-    ? (pond.dismissedCount > 0
-      ? `${pond.dismissedCount} ${t('buoyHidden')} · ${t('buoyRecall')}`
-      : `+${pond.queuedCount} ${t('buoyMore')} · ${t('buoyOpenHub')}`)
-    : ''
+  const buoy = buoyPosition(geom, prefs.zone)
+  const buoyCount = pond.queuedCount + pond.dismissedCount
+  const buoyLabel = pond.dismissedCount > 0
+    ? `${pond.dismissedCount} ${t('buoyHidden')} · ${t('buoyRecall')}`
+    : `+${pond.queuedCount} ${t('buoyMore')} · ${t('buoyOpenHub')}`
 
   return (
     <div className="dwp-layer" data-dsh-whale-post="">
@@ -1051,49 +1131,36 @@ export function PondOverlay({ ctx, bridge, phrasesBridge, prefsStore, sound, vis
           </radialGradient>
         </defs>
       </svg>
-      {renderPond && (
-        <>
-          <WaterRippleLayer ripples={pond.ripples} />
-          {pond.whales.map(whale => (
-            <WhaleAvatar
-              key={whale.key}
-              whale={whale}
-              prefs={prefs}
-              geom={geom}
-              lifecycle={lifecycle}
-              t={t}
-              onActivate={handleActivate}
-              onRefreshGeom={() => refreshGeomRef.current()}
-              registerButton={registerButton}
-            />
-          ))}
-          {hasBuoy && buoy && (
-            <button
-              type="button"
-              className="dwp-buoy"
-              style={{ left: `${buoy.x}px`, top: `${buoy.y}px` }}
-              aria-label={buoyLabel}
-              title={buoyLabel}
-              onClick={() => {
-                if (pond.dismissedCount > 0) lifecycle.recallDismissed()
-                else if (hub && !hub.surface.getSnapshot().wide) ctx.layout.toggleSidebar()
-              }}
-            >
-              <span className="dwp-buoy-dot" aria-hidden="true" />
-              +{buoyCount}
-            </button>
-          )}
-        </>
-      )}
-      {renderShore && (
-        <ShoreWhale
-          service={shoreService}
-          bridge={phrasesBridge}
+      <WaterRippleLayer ripples={pond.ripples} />
+      {pond.whales.map(whale => (
+        <WhaleAvatar
+          key={whale.key}
+          whale={whale}
           prefs={prefs}
-          sound={sound}
-          inConversation={inConversation}
+          geom={geom}
+          lifecycle={lifecycle}
+          phrasesService={phrasesService}
           t={t}
+          onActivate={handleActivate}
+          onRefreshGeom={() => refreshGeomRef.current()}
+          registerButton={registerButton}
         />
+      ))}
+      {hasBuoy && (
+        <button
+          type="button"
+          className="dwp-buoy"
+          style={{ left: `${buoy.x}px`, top: `${buoy.y}px` }}
+          aria-label={buoyLabel}
+          title={buoyLabel}
+          onClick={() => {
+            if (pond.dismissedCount > 0) lifecycle.recallDismissed()
+            else if (hub && !hub.surface.getSnapshot().wide) ctx.layout.toggleSidebar()
+          }}
+        >
+          <span className="dwp-buoy-dot" aria-hidden="true" />
+          +{buoyCount}
+        </button>
       )}
     </div>
   )

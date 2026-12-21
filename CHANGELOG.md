@@ -4,11 +4,11 @@ All notable changes to `@miorin/dsh-whale-post` are documented in this file.
 
 ## Unreleased
 
-- Added optional companion integration
-  with `@miorin/dsh-quick-phrases` (`quickPhrases` v1 weak runtime service): when handoff is enabled,
-  grazing the glowing upper-right composer corner summons a persistent on-duty mini whale beside the corner;
-  hovering over her blooms 1–4 buoyant circular icon bubbles that pop into the draft on click (and restore cleanly
-  on `⌘Z`), while right-clicking the whale lets her dive away.
+- Added optional companion integration with `@miorin/dsh-quick-phrases` (`quickPhrases` v1 weak runtime service):
+  when handoff is enabled, grazing the glowing upper-right composer corner summons a regular free-roaming
+  `kind: 'phrases'` whale near the corner (sharing full drag, pet, pat, size jitter,
+  and right-click dive physics) with a registered hover popup of 1–4 buoyant circular icon bubbles that pop
+  into the draft on click and restore cleanly on `⌘Z`.
 
 ## 0.1.0 - 2026-12-19
 

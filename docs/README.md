@@ -57,12 +57,13 @@
   详情页通过共享 `VisitorSignal` 提供行内「招呼一下」单次召唤按钮（即使周期设为 `off` 也能单次唤出）。
 - **常用附言弱连接（`quickPhrases` v1）**：通过 `ctx.inject(['quickPhrases'], ...)` 弱连接 `@miorin/dsh-quick-phrases`，
   不在 `package.json` 声明静态依赖。
-  连接后调用 `registerPresenter` 接收发光圆角的唤出信号，
-  由 `createShoreWhaleController` 维护跨打字与发送的常驻值守态（`onDuty`，
-  仅右键潜走或停用转交/清空附言时清除；切换面板或打开 `/`、`@` 补全菜单时暂藏并保留值守态），
-  在 `PondOverlay` 内渲染不依赖中控台的迷你小鲸鱼（`ShoreWhale`）；
-  悬停或聚焦小鲸鱼时吐出最多 4 枚复用协议 `iconPaths` 的圆形图标泡泡，点击经 `applyPhrase` 破泡追加，
-  按 `⌘Z` 撤销草稿后由 `appliedIds` 自然恢复，并沿用角色形象、眨眼与水滴音效。
+  连接后调用 `registerPresenter` 接收发光圆角的唤出信号，直接经统一的 `createWhaleLifecycle.summonPhrases`
+  在角落附近安全水域生成一只 `kind: 'phrases'` 实体（`PHRASES_WHALE_KEY`），
+  完整复用普通小鲸鱼的自由拖动、水滑回游、随机缩放间距、单击摸摸、双击拍拍与右键开心潜返，
+  且独立于「偶尔冒头」和待处理上限（打字与发送均不退场，仅右键或关闭转交/清空附言时潜走）；
+  在 `PondOverlay` 的头顶气泡注册表 `WHALE_POPUPS` 中为 `'phrases'` 注册 `PhraseThoughtBubbles`，
+  悬停或聚焦时吐出最多 4 枚复用协议 `iconPaths` 的圆形图标泡泡，点击经 `applyPhrase` 破泡追加并触发轻拍反馈，
+  按 `⌘Z` 撤销草稿后由 `appliedIds` 自然恢复。
 - **水滴音效**：基于标准 Web Audio API 实时合成 8 种轻音色（含摸摸、拍拍与开心潜返），首次用户手势时懒解锁，
   标签不可见或音频受限时静默跳过，停用时关闭 `AudioContext`。
 
