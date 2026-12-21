@@ -7,7 +7,7 @@ import {
   Button, IconCheckOutlineRegular, IconClockOutlineMedium, IconEyeOutlineMedium, IconFullscreenOutlineMedium,
   IconLayersOutlineMedium, IconPanelLeftOutlineMedium, IconPinOutlineMedium, IconPlayOutlineRegular,
   IconRefreshOutlineRegular, IconSparkleMedium, IconSparkleRegular, IconSpeakerOutlineMedium, IconUploadOutlineMedium,
-  IconUserOutlineMedium, IconUsersOutlineMedium, SegmentedControl, StateDot, Switch,
+  IconUserOutlineMedium, IconUsersOutlineMedium, SegmentedControl, StateDot, Switch, Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import { KnobRow, KnobsPanel } from '@miorin/dsh-plugin-knobs-ui'
@@ -239,16 +239,24 @@ export function WhaleSettings({ t, bridge, store, sound, visitorSignal }: PropsL
         feedback={failedKey === 'casualVisit' ? { text: t('saveFailed'), tone: 'alert' } : undefined}
         control={
           <div className="dwp-inline-controls">
-            <Button
-              variant="outline"
-              size="sm"
-              data-dsh-whale-summon=""
-              aria-pressed={summonQueued}
-              icon={summonQueued ? <IconCheckOutlineRegular size={13} /> : <IconSparkleRegular size={13} />}
-              onClick={() => visitorSignal.request()}
+            <Tooltip
+              label={() => (visitorSignal.isQueued() ? t('casualVisitSummonQueued') : t('casualVisitSummonHint'))}
+              side="top"
+              delayMs={350}
+              openOnClick
+              portal
             >
-              {t('casualVisitSummon')}
-            </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                data-dsh-whale-summon=""
+                aria-pressed={summonQueued}
+                icon={summonQueued ? <IconCheckOutlineRegular size={13} /> : <IconSparkleRegular size={13} />}
+                onClick={() => visitorSignal.request()}
+              >
+                {t('casualVisitSummon')}
+              </Button>
+            </Tooltip>
             <SegmentedControl<CasualVisitCadence>
               id={`${id}-casual-visit`}
               label={`${heading} · ${t('casualVisit')}`}

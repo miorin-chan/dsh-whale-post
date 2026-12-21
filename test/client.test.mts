@@ -48,7 +48,24 @@ const stubPrimitives = {
   StateDot: ({ state }: { state: string }) => React.createElement('span', { 'data-state-dot': state }),
   Switch: ({ label, checked, onChange }: { label: string; checked: boolean; onChange: (v: boolean) => void }) =>
     React.createElement('button', { type: 'button', role: 'switch', 'aria-label': label, 'aria-checked': checked, onClick: () => onChange(!checked) }),
-  Tooltip: ({ children }: { children: React.ReactNode }) => React.createElement(React.Fragment, null, children),
+  Tooltip: ({ label, openOnClick, disabled, children }: {
+    label?: string | (() => string); openOnClick?: boolean; disabled?: boolean; children: React.ReactElement<{ onClick?: (e: unknown) => void }>
+  }) => {
+    const [open, setOpen] = React.useState(false)
+    const anchor = openOnClick
+      ? React.cloneElement(children, {
+          onClick: (e: unknown) => {
+            children.props.onClick?.(e)
+            if (!disabled) setOpen(prev => !prev)
+          },
+        })
+      : children
+    const text = open && !disabled ? (typeof label === 'function' ? label() : label) : null
+    return React.createElement(React.Fragment, null,
+      anchor,
+      text ? React.createElement('span', { role: 'tooltip', 'data-stub-tooltip': '' }, text) : null,
+    )
+  },
 }
 
 const plugin = registration.factory((id) => {
@@ -1226,10 +1243,12 @@ test('casual visitor works in React UI (even without Activity Hub): one-shot sum
   const summonBtn = container.querySelector<HTMLButtonElement>('[data-dsh-whale-summon]')!
   assert.equal(summonBtn.getAttribute('aria-pressed'), 'false')
 
-  // Clicking Say hi off-conversation sets aria-pressed without extra feedback text or overlay commits
+  // Clicking Say hi off-conversation sets aria-pressed and opens a tooltip noting it appears after leaving Plugins
   const hiddenCommits = commits()
   await clickSummon()
   assert.equal(summonBtn.getAttribute('aria-pressed'), 'true')
+  assert.equal(container.querySelector('[data-stub-tooltip]')?.textContent, plugin.LABELS.en.casualVisitSummonQueued)
+  assert.equal(plugin.LABELS.zh.casualVisitSummonQueued, '已招呼，退出插件页后即可看到')
   assert.equal(container.querySelector('[data-dsh-whale-casual-visit]')?.parentElement?.querySelector('.knobs-feedback'), null)
   assert.equal(commits(), hiddenCommits, 'summoning off-conversation causes zero overlay commits')
   assert.equal(container.querySelector('[data-dsh-whale-post]'), null)
