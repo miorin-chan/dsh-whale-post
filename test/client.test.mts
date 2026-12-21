@@ -362,7 +362,7 @@ test('layout respects pointer guard, inward facing, narrow cap, and resize clamp
     crowd.push({ x: s.x, y: s.y })
   }
 
-  const clamped = plugin.clampWhalePosition({ nx: 1, ny: 1 }, NARROW_GEOM, [{ x: NARROW_GEOM.safeRight, y: NARROW_GEOM.safeBottom }])
+  const clamped = plugin.clampWhalePosition({ offsetX: 600, y: NARROW_GEOM.safeBottom }, NARROW_GEOM, [{ x: NARROW_GEOM.safeRight, y: NARROW_GEOM.safeBottom }])
   assert.ok(clamped.x >= NARROW_GEOM.safeLeft && clamped.x <= NARROW_GEOM.safeRight)
   assert.ok(clamped.y >= NARROW_GEOM.safeTop && clamped.y <= NARROW_GEOM.safeBottom)
 
@@ -2305,4 +2305,109 @@ test('dragOverridesZone defaults to false (enforcing zone & panel yield) and whe
   assert.equal(sw.getAttribute('aria-checked'), 'false')
   await act(async () => { sw.click() })
   assert.equal(sw.getAttribute('aria-checked'), 'true')
+})
+
+test('horizontal layout anchors whales outward from conversation center in absolute pixels without proportional scaling', () => {
+  // Desktop viewport 1440x900: toggling left sidebar (0 <-> 260px) shifts main & chat center by +130px
+  // while keeping chat column width (800px) identical.
+  const sidebarClosed: PondGeometry = {
+    width: 1440, height: 900,
+    safeLeft: 54, safeRight: 1386, safeTop: 94, safeBottom: 838,
+    contentLeft: 320, contentRight: 1120, narrow: false,
+  }
+  const sidebarOpen: PondGeometry = {
+    width: 1440, height: 900,
+    safeLeft: 314, safeRight: 1386, safeTop: 94, safeBottom: 700, // safeBottom also changes (e.g. composer wing gone)
+    contentLeft: 450, contentRight: 1250, narrow: false,
+  }
+  assert.equal(plugin.contentCenterX(sidebarClosed), 720)
+  assert.equal(plugin.contentCenterX(sidebarOpen), 850)
+
+  // 1) Whales on both sides of the conversation move rigidly by +130px with exact absolute offsetX & y preserved
+  const life = plugin.createWhaleLifecycle()
+  const leftNear = makeRow('ln')
+  const rightNear = makeRow('rn')
+  const leftFar = makeRow('lf')
+  const rightFar = makeRow('rf')
+  life.sync({
+    feed: makeFeed([leftNear, rightNear, leftFar, rightFar]),
+    prefs: { ...plugin.DEFAULT_PREFERENCES, zone: 'margin', maxVisible: 6 },
+    geom: sidebarClosed,
+    currentSessionId: undefined,
+  })
+  life.moveWhale(leftNear.key, { x: 240, y: 260 }, sidebarClosed, false)  // offsetX = -480 (80px left of chat)
+  life.moveWhale(rightNear.key, { x: 1200, y: 260 }, sidebarClosed, false) // offsetX = +480 (80px right of chat)
+  life.moveWhale(leftFar.key, { x: 100, y: 480 }, sidebarClosed, false)   // offsetX = -620 (will meet sidebar wall)
+  life.moveWhale(rightFar.key, { x: 1340, y: 480 }, sidebarClosed, false) // offsetX = +620 (will meet right wall)
+
+  const byKey = (key: string) => life.getSnapshot().whales.find(w => w.key === key)!.slot
+  assert.equal(byKey(leftNear.key).offsetX, -480)
+  assert.equal(byKey(rightNear.key).offsetX, 480)
+
+  // Opening sidebar translates inner whales rigidly (+130px) without stretching/compressing spacing or vertical y
+  life.relayout(sidebarOpen, 'margin')
+  assert.equal(byKey(leftNear.key).x, 370)
+  assert.equal(byKey(leftNear.key).y, 260, 'vertical y stays fixed instead of scaling proportionally with safeBottom')
+  assert.equal(byKey(leftNear.key).offsetX, -480)
+  assert.equal(byKey(rightNear.key).x, 1330)
+  assert.equal(byKey(rightNear.key).y, 260)
+  assert.equal(byKey(rightNear.key).offsetX, 480)
+  assert.equal(byKey(rightNear.key).x - byKey(leftNear.key).x, 960, 'exact absolute span between left & right whales preserved')
+
+  // Outer whales physically stop at the sidebar wall (safeLeft) and right window edge (safeRight)
+  assert.equal(byKey(leftFar.key).x, 314)
+  assert.equal(byKey(leftFar.key).offsetX, 314 - 850)
+  assert.equal(byKey(rightFar.key).x, 1386)
+  assert.equal(byKey(rightFar.key).offsetX, 1386 - 850)
+
+  // Closing sidebar moves inner whales back to their exact original pixels, and keeps wall-displaced whales rigidly shifted
+  life.relayout(sidebarClosed, 'margin')
+  assert.equal(byKey(leftNear.key).x, 240)
+  assert.equal(byKey(rightNear.key).x, 1200)
+  assert.equal(byKey(leftFar.key).x, 720 + (314 - 850))
+  assert.equal(byKey(rightFar.key).x, 720 + (1386 - 850))
+  life.dispose()
+
+  // 2) Free mode also preserves exact absolute inter-whale horizontal spacing across sidebar toggle (no rubber-band squeeze)
+  const freeLife = plugin.createWhaleLifecycle()
+  const f1 = makeRow('f1')
+  const f2 = makeRow('f2')
+  freeLife.sync({
+    feed: makeFeed([f1, f2]),
+    prefs: { ...plugin.DEFAULT_PREFERENCES, zone: 'free', maxVisible: 4 },
+    geom: sidebarClosed,
+    currentSessionId: undefined,
+  })
+  freeLife.moveWhale(f1.key, { x: 600, y: 320 }, sidebarClosed, false) // offsetX = -120
+  freeLife.moveWhale(f2.key, { x: 760, y: 320 }, sidebarClosed, false) // offsetX = +40 (160px apart)
+  freeLife.relayout(sidebarOpen, 'free')
+  const fs1 = freeLife.getSnapshot().whales.find(w => w.key === f1.key)!.slot
+  const fs2 = freeLife.getSnapshot().whales.find(w => w.key === f2.key)!.slot
+  assert.equal(fs1.x, 730)
+  assert.equal(fs2.x, 890)
+  assert.equal(fs2.x - fs1.x, 160, 'absolute inter-whale horizontal spacing is invariant')
+  freeLife.dispose()
+
+  // 3) facingForPosition uses conversation center even when chat flow is shifted off viewport center by Forge
+  const forgeShifted: PondGeometry = {
+    width: 1440, height: 900,
+    safeLeft: 300, safeRight: 1386, safeTop: 94, safeBottom: 838,
+    contentLeft: 332, contentRight: 1092, narrow: false, // contentCenterX = 712 vs safe mid 843
+  }
+  assert.equal(plugin.facingForPosition(760, forgeShifted), 'left', 'right of chat center (712) faces left toward chat')
+  assert.equal(plugin.facingForPosition(680, forgeShifted), 'right', 'left of chat center (712) faces right toward chat')
+
+  // 4) collectObservableLayoutBoxes includes sidebar layout box so sidebar expand/collapse triggers relayout
+  const dom = new JSDOM('<!doctype html><html><body><div id="sb-col"><div data-slot="sidebar"><div id="sb-in"></div></div></div><div id="m-col"><div data-slot="main"><div id="m-in"></div></div></div></body></html>')
+  const zero = () => ({ left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 })
+  dom.window.document.querySelector('[data-slot="sidebar"]')!.getBoundingClientRect = zero as never
+  dom.window.document.getElementById('sb-col')!.getBoundingClientRect = () => ({ left: 0, top: 0, right: 260, bottom: 900, width: 260, height: 900 }) as never
+  dom.window.document.getElementById('sb-in')!.getBoundingClientRect = () => ({ left: 0, top: 0, right: 260, bottom: 900, width: 260, height: 900 }) as never
+  dom.window.document.querySelector('[data-slot="main"]')!.getBoundingClientRect = zero as never
+  dom.window.document.getElementById('m-col')!.getBoundingClientRect = () => ({ left: 260, top: 0, right: 1440, bottom: 900, width: 1180, height: 900 }) as never
+  dom.window.document.getElementById('m-in')!.getBoundingClientRect = () => ({ left: 260, top: 0, right: 1440, bottom: 900, width: 1180, height: 900 }) as never
+  const obsBoxes = plugin.collectObservableLayoutBoxes(dom.window.document)
+  assert.ok(obsBoxes.includes(dom.window.document.getElementById('sb-col')!), 'observes sidebar column')
+  assert.ok(obsBoxes.includes(dom.window.document.getElementById('sb-in')!), 'observes sidebar inner box')
+  dom.window.close()
 })

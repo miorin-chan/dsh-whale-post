@@ -518,6 +518,7 @@ export function createWhaleLifecycle(options: {
         w.phase = 'floating'
         w.hadActiveDialog = false
         w.lastActiveAt = now()
+        w.slot = toSlot(w.slot.x, w.slot.y, geom, prefs.dragOverridesZone && w.pinnedByUser)
       }
     }
 
@@ -595,6 +596,8 @@ export function createWhaleLifecycle(options: {
               const prev = w.slot
               w.slot = findReturnTarget(w.slot, params.geom, occupied, params.prefs.zone, false, w.spacing)
               if (Math.hypot(w.slot.x - prev.x, w.slot.y - prev.y) >= 24) spawnRipple('wake', prev.x, prev.y)
+            } else {
+              w.slot = toSlot(w.slot.x, w.slot.y, params.geom)
             }
           } else {
             w.slot = allocateWhaleSlot({ key: w.key, zone: params.prefs.zone, geom: params.geom, occupied, pointer, spacing: w.spacing, random })
@@ -628,6 +631,8 @@ export function createWhaleLifecycle(options: {
           w.slot = next
           changed = true
           if (Math.hypot(next.x - prev.x, next.y - prev.y) >= 24) spawnRipple('wake', prev.x, prev.y)
+        } else if (!pinnedFree && next.offsetX !== prev.offsetX) {
+          w.slot = next
         }
         if (!pinnedFree) occupied.push(toAnchor(w))
       }

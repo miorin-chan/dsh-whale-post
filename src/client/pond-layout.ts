@@ -25,8 +25,8 @@ export interface PondGeometry {
 export interface WhaleSlot {
   readonly x: number
   readonly y: number
-  readonly nx: number
-  readonly ny: number
+  /** Signed horizontal pixel offset from `contentCenterX(geom)` (negative = left, positive = right). */
+  readonly offsetX: number
   readonly facing: 'left' | 'right'
 }
 
@@ -128,6 +128,7 @@ export function collectObservableLayoutBoxes(doc: Document): Element[] {
     for (const box of boxes) targets.add(box)
   }
 
+  addElement(doc.querySelector('[data-slot="sidebar"]'), true)
   addElement(doc.querySelector('[data-slot="main"]'), true)
   addElement(doc.querySelector('[data-slot="rightbar"]'), true)
   addElement(findMainChatAsideSlot(doc))
@@ -237,8 +238,12 @@ export function measurePondGeometry(doc: Document | null = typeof document === '
   }
 }
 
+/** Horizontal center of the conversation column, used as the origin for outward absolute pixel offsets. */
+export const contentCenterX = (g: PondGeometry): number =>
+  Math.round((g.contentLeft + g.contentRight) / 2)
+
 export function facingForPosition(x: number, g: PondGeometry): 'left' | 'right' {
-  return x >= (g.safeLeft + g.safeRight) / 2 ? 'left' : 'right'
+  return x >= contentCenterX(g) ? 'left' : 'right'
 }
 
 export function toSlot(x: number, y: number, g: PondGeometry, free = false): WhaleSlot {
@@ -246,9 +251,9 @@ export function toSlot(x: number, y: number, g: PondGeometry, free = false): Wha
   const cx = clamp(Math.round(x), b.left, b.right)
   const cy = clamp(Math.round(y), b.top, b.bottom)
   return {
-    x: cx, y: cy,
-    nx: clamp((cx - b.left) / Math.max(1, b.right - b.left), 0, 1),
-    ny: clamp((cy - b.top) / Math.max(1, b.bottom - b.top), 0, 1),
+    x: cx,
+    y: cy,
+    offsetX: cx - contentCenterX(g),
     facing: facingForPosition(cx, g),
   }
 }
@@ -413,10 +418,10 @@ export function findReturnTarget(
 }
 
 export function clampWhalePosition(
-  anchor: { readonly nx: number; readonly ny: number }, g: PondGeometry, occupied: readonly WhaleAnchor[] = [], zone?: WaterZone, selfSpacing?: number,
+  anchor: { readonly offsetX: number; readonly y: number }, g: PondGeometry, occupied: readonly WhaleAnchor[] = [], zone?: WaterZone, selfSpacing?: number,
 ): WhaleSlot {
-  const x = clamp(Math.round(g.safeLeft + anchor.nx * (g.safeRight - g.safeLeft)), g.safeLeft, g.safeRight)
-  const y = clamp(Math.round(g.safeTop + anchor.ny * (g.safeBottom - g.safeTop)), g.safeTop, g.safeBottom)
+  const x = clamp(Math.round(contentCenterX(g) + anchor.offsetX), g.safeLeft, g.safeRight)
+  const y = clamp(Math.round(anchor.y), g.safeTop, g.safeBottom)
   const settled = resolveCrowding({ x, y }, { x, y }, g, occupied, zone, selfSpacing)
   return toSlot(settled.x, settled.y, g)
 }

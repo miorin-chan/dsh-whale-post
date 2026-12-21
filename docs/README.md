@@ -22,6 +22,15 @@
   回到会话页时沿用当前进度。开启「仅提醒后台会话」时，同一批更新从 `ctx.sessions.list` 和中控台读取最新快照，
   以 `(retainedBy.mainView ?? 0) > 0` 识别主视图会话，避免切换会话时误响。
   当条目未提供 `sessionId` 时默认放行，确保第三方或旧版采集源不会漏报。
+- **会话中心绝对像素参考系与侧栏感知**：
+  `WhaleSlot` 以会话内容列中心 `contentCenterX(geom) = Math.round((contentLeft + contentRight) / 2)` 为水平原点，
+  向左右两侧记录有符号绝对像素偏移 `offsetX` 与绝对纵坐标 `y`（不再按 `[safeLeft, safeRight]` 等比例缩放），
+  朝向判断 `facingForPosition` 同样以 `contentCenterX` 为中轴；
+  同时在 `collectObservableLayoutBoxes` 中监听 `[data-slot="sidebar"]`、`[data-slot="main"]`、
+  `[data-slot="rightbar"]` 与 `[data-chat-flow]`。
+  左侧栏展开/收起或窗口缩放时，
+  `clampWhalePosition` 按 `contentCenterX(geom) + offsetX` 与绝对 `y` 重投影并在触及安全边界、
+  正文或障碍物时顺势避让，使在场小鲸鱼随会话刚性平移而不被橡皮筋式挤压拉伸。
 - **会话面板（`conversation.chat.aside`）避让与手动摆放覆盖**：
   布局测量仅通过主对话的 DSH 公开槽位 `[data-slot="conversation.chat.aside"]`（自动忽略零高探测节
   点与嵌入对话）与 `[data-chat-flow]` 感知右上角会话面板（如 Forge 等分栏）的 2D 区域，
