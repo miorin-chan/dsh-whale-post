@@ -1216,10 +1216,12 @@ test('casual visitor works in React UI (even without Activity Hub): one-shot sum
   const getVisitor = () => container.querySelector<HTMLElement>('[data-whale-kind="visitor"]')
   const getVisitorBtn = () => container.querySelector<HTMLButtonElement>('[data-whale-kind="visitor"] .dwp-btn')
 
-  // Start on Plugins page with no Activity Hub connected: default off, summon button available with zero status bloat
+  // Start on Plugins page with no Activity Hub connected: default off (far-right tab), summon button available with zero status bloat
   await render('plugins')
   window.dispatchEvent(new window.Event('pointerdown'))
   assert.equal(container.querySelector('[data-dsh-whale-casual-visit] [role="tablist"]')?.getAttribute('data-value'), 'off')
+  const cadenceTabs = [...container.querySelectorAll<HTMLButtonElement>('[data-dsh-whale-casual-visit] [role="tab"]')]
+  assert.ok(cadenceTabs[cadenceTabs.length - 1]!.id.endsWith('-off'), 'Off tab sits on the far right')
   const summonBtn = container.querySelector<HTMLButtonElement>('[data-dsh-whale-summon]')!
   assert.equal(summonBtn.getAttribute('aria-pressed'), 'false')
 
@@ -1325,7 +1327,7 @@ test('casual visitor works in React UI (even without Activity Hub): one-shot sum
   assert.equal(Boolean(getVisitor()), false)
 
   // 3) Switch cadence to quick (5-30s) -> random timer surfaces a visitor within 30s; keyboard pets & Escape dives happily
-  await selectCadence(1)
+  await selectCadence(0)
   assert.equal(container.querySelector('[data-dsh-whale-casual-visit] [role="tablist"]')?.getAttribute('data-value'), 'quick')
   await tick(30_000 + 50)
   await tick(400)
@@ -1346,7 +1348,7 @@ test('casual visitor coexists with Activity Hub request whales and cleans up cle
   await render(null)
   await connect()
   await act(async () => {
-    container.querySelectorAll<HTMLButtonElement>('[data-dsh-whale-casual-visit] [role="tab"]')[2]!.click()
+    container.querySelectorAll<HTMLButtonElement>('[data-dsh-whale-casual-visit] [role="tab"]')[1]!.click()
   })
   await tick(12 * 60_000 + 50)
   await tick(400)
@@ -1371,7 +1373,7 @@ test('casual visitor coexists with Activity Hub request whales and cleans up cle
   await tick(400)
   assert.ok(container.querySelector('[data-whale-kind="visitor"]'))
   await act(async () => {
-    container.querySelectorAll<HTMLButtonElement>('[data-dsh-whale-casual-visit] [role="tab"]')[0]!.click()
+    container.querySelectorAll<HTMLButtonElement>('[data-dsh-whale-casual-visit] [role="tab"]')[4]!.click()
   })
   assert.equal(container.querySelector('[data-whale-kind="visitor"]')?.getAttribute('data-phase'), 'feedback-external')
   await tick(150)
@@ -1494,7 +1496,7 @@ test('singleVisitor toggle spawns continuous visitors up to cap (including 16 fo
   await act(async () => { singleSwitch.click() })
   assert.equal(singleSwitch.getAttribute('aria-checked'), 'false')
   await act(async () => {
-    container.querySelectorAll<HTMLButtonElement>('[data-dsh-whale-casual-visit] [role="tab"]')[1]!.click()
+    container.querySelectorAll<HTMLButtonElement>('[data-dsh-whale-casual-visit] [role="tab"]')[0]!.click()
   })
   await tick(30_000 + 50)
   await tick(30_000 + 50)
