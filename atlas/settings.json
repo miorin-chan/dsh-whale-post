@@ -5,6 +5,8 @@
     {
       "id": "enabled",
       "control": "switch",
+      "group": "@miorin/dsh-atlas-profile#notify",
+      "keywords": {"zh":["鲸鱼","动画"]},
       "title": {
         "de": "Walpost",
         "en": "Whale post",
