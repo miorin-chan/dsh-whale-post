@@ -20,6 +20,7 @@ export interface WhalePreferences {
   readonly zone: WaterZone
   readonly maxVisible: MaxVisibleCount
   readonly soundEnabled: boolean
+  readonly sizeJitter: boolean
   readonly onlyOtherSessions: boolean
   readonly suppressAutoExpand: boolean
   readonly casualVisit: CasualVisitCadence
@@ -35,6 +36,7 @@ export const PREF_KEYS: Record<PreferenceKey, string> = {
   zone: 'dsh.whale-post.zone.v1',
   maxVisible: 'dsh.whale-post.max-visible.v1',
   soundEnabled: 'dsh.whale-post.sound-enabled.v1',
+  sizeJitter: 'dsh.whale-post.size-jitter.v1',
   onlyOtherSessions: 'dsh.whale-post.only-other-sessions.v1',
   suppressAutoExpand: 'dsh.whale-post.suppress-auto-expand.v1',
   casualVisit: 'dsh.whale-post.casual-visit.v1',
@@ -46,6 +48,7 @@ export const DEFAULT_PREFERENCES: WhalePreferences = {
   zone: 'margin',
   maxVisible: 4,
   soundEnabled: true,
+  sizeJitter: false,
   onlyOtherSessions: false,
   suppressAutoExpand: true,
   casualVisit: 'off',
@@ -162,6 +165,7 @@ function readAll(storage: Storage | null): WhalePreferences {
     zone: zone === 'margin' || zone === 'free' || zone === 'dock' ? zone : DEFAULT_PREFERENCES.zone,
     maxVisible: maxRaw === '1' ? 1 : maxRaw === '2' ? 2 : maxRaw === '6' ? 6 : maxRaw === '8' ? 8 : maxRaw === 'unlimited' ? 'unlimited' : 4,
     soundEnabled: bool(PREF_KEYS.soundEnabled, DEFAULT_PREFERENCES.soundEnabled),
+    sizeJitter: bool(PREF_KEYS.sizeJitter, DEFAULT_PREFERENCES.sizeJitter),
     onlyOtherSessions: bool(PREF_KEYS.onlyOtherSessions, DEFAULT_PREFERENCES.onlyOtherSessions),
     suppressAutoExpand: bool(PREF_KEYS.suppressAutoExpand, DEFAULT_PREFERENCES.suppressAutoExpand),
     casualVisit: casualVisitRaw === 'quick' || casualVisitRaw === 'short' || casualVisitRaw === 'medium' || casualVisitRaw === 'long' || casualVisitRaw === 'off'

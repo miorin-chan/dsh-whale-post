@@ -97,6 +97,8 @@ body[data-ds-dark-theme] .dwp-layer {
 .dwp-btn {
   position: relative; display: block; width: 78px; height: 74px; padding: 0; margin: 0;
   border: 0; background: transparent; cursor: pointer; outline: none; overflow: visible;
+  transform: scale(var(--dwp-scale, 1)); transform-origin: 39px 60px;
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
   mask-image: none !important; -webkit-mask-image: none !important;
 }
 .dwp-btn:focus-visible { outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dwp-brand)); outline-offset: 4px; border-radius: 18px; }
@@ -311,7 +313,7 @@ ${liftRules(`${IDLE_FLOAT} .dwp-btn:focus-visible`)}
 @keyframes dwp-breathe-ring { 0%, 100% { transform: scale(0.96); opacity: 0.52; } 50% { transform: scale(1.06); opacity: 0.92; } }
 
 @media (prefers-reduced-motion: reduce) {
-  .dwp-whale, .dwp-hover-layer, .dwp-sprite, .dwp-peek, .dwp-visitor-tip, .dwp-buoy, .dwp-active-halo, .dwp-water-back, .dwp-water-front { transition-duration: 140ms !important; }
+  .dwp-whale, .dwp-btn, .dwp-hover-layer, .dwp-sprite, .dwp-peek, .dwp-visitor-tip, .dwp-buoy, .dwp-active-halo, .dwp-water-back, .dwp-water-front { transition-duration: 140ms !important; }
   .dwp-hover-layer { transition-timing-function: ease !important; }
   .dwp-flip { transition: none !important; }
   .dwp-whale[data-phase="floating"] .dwp-body, .dwp-whale[data-phase="floating"] .dwp-breathe-ring, .dwp-badge-bob, .dwp-drop { animation: none !important; }

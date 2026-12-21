@@ -13,6 +13,7 @@ import {
 import type { SoundCue } from './sound.js'
 
 export const VISITOR_WHALE_KEY = 'dsh-whale-post:visitor'
+export const WHALE_SIZE_JITTER = 0.08
 
 export type WhalePhase =
   | 'emerging'
@@ -31,6 +32,7 @@ interface WhaleEntityBase {
   readonly key: string
   readonly phase: WhalePhase
   readonly slot: WhaleSlot
+  readonly scale: number
   readonly emergedAt: number
   readonly pinnedByUser: boolean
   readonly tapTick: number
@@ -162,6 +164,7 @@ interface LiveWhaleBase {
   readonly key: string
   phase: WhalePhase
   slot: WhaleSlot
+  scale: number
   emergedAt: number
   pinnedByUser: boolean
   tapTick: number
@@ -221,6 +224,11 @@ export function createWhaleLifecycle(options: {
     recentSpawns.push({ x: pt.x, y: pt.y })
     if (recentSpawns.length > 3) recentSpawns.shift()
   }
+  const randomUnit = () => {
+    const raw = random()
+    return Number.isFinite(raw) ? Math.max(0, Math.min(0.9999999, raw)) : 0.5
+  }
+  const rollScale = () => Number((1 + (randomUnit() * 2 - 1) * WHALE_SIZE_JITTER).toFixed(3))
 
   let nextRippleId = 1
   let pointer: Point | null = null
@@ -245,6 +253,7 @@ export function createWhaleLifecycle(options: {
         row: w.row,
         phase: w.phase,
         slot: w.slot,
+        scale: w.scale,
         emergedAt: w.emergedAt,
         pinnedByUser: w.pinnedByUser,
         interactedViaPond: w.interactedViaPond,
@@ -255,6 +264,7 @@ export function createWhaleLifecycle(options: {
         key: w.key,
         phase: w.phase,
         slot: w.slot,
+        scale: w.scale,
         emergedAt: w.emergedAt,
         pinnedByUser: w.pinnedByUser,
         tapTick: w.tapTick,
@@ -405,6 +415,7 @@ export function createWhaleLifecycle(options: {
         key: VISITOR_WHALE_KEY,
         phase: 'emerging',
         slot,
+        scale: prefs.sizeJitter ? rollScale() : 1,
         emergedAt: now(),
         pinnedByUser: false,
         tapTick: 0,
@@ -437,9 +448,7 @@ export function createWhaleLifecycle(options: {
       clearVisitorTimer()
       visitorScheduledCadence = cadence
       const [minMs, maxMs] = t.casualVisitRangesMs[cadence]
-      const raw = random()
-      const unit = Number.isFinite(raw) ? Math.max(0, Math.min(0.9999999, raw)) : 0.5
-      const delay = Math.max(0, Math.round(minMs + unit * Math.max(0, maxMs - minMs)))
+      const delay = Math.max(0, Math.round(minMs + randomUnit() * Math.max(0, maxMs - minMs)))
       visitorTimer = setTimeout(() => {
         visitorTimer = undefined
         visitorScheduledCadence = null
@@ -517,7 +526,7 @@ export function createWhaleLifecycle(options: {
       const active = row.item.active === true
       const entity: LiveRequestWhale = {
         kind: 'request',
-        key: row.key, sourceId: row.sourceId, row, slot, emergedAt: now(),
+        key: row.key, sourceId: row.sourceId, row, slot, scale: prefs.sizeJitter ? rollScale() : 1, emergedAt: now(),
         phase: active ? 'active' : 'emerging', pinnedByUser: false, interactedViaPond: false,
         hadActiveDialog: active, lastActiveAt: active ? now() : -Infinity, tapTick: 0,
       }
@@ -551,6 +560,7 @@ export function createWhaleLifecycle(options: {
       const isInitial = !initialFeedSeen && params.feed !== null
       if (params.feed !== null) initialFeedSeen = true
       const zoneChanged = lastSync !== null && lastSync.prefs.zone !== params.prefs.zone
+      const jitterChanged = lastSync !== null && lastSync.prefs.sizeJitter !== params.prefs.sizeJitter
       lastSync = params
       if (zoneChanged) {
         const occupied = [...whales.values()].filter(w => w.pinnedByUser).map(w => ({ x: w.slot.x, y: w.slot.y }))
@@ -559,6 +569,9 @@ export function createWhaleLifecycle(options: {
           w.slot = allocateWhaleSlot({ key: w.key, zone: params.prefs.zone, geom: params.geom, occupied, pointer, random })
           occupied.push({ x: w.slot.x, y: w.slot.y })
         }
+      }
+      if (jitterChanged) {
+        for (const w of whales.values()) w.scale = params.prefs.sizeJitter ? rollScale() : 1
       }
       reconcile(params, isInitial)
     },

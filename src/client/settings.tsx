@@ -4,9 +4,9 @@ import { useId, useRef, useState, useSyncExternalStore } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
 import {
-  Button, IconCheckOutlineRegular, IconClockOutlineMedium, IconEyeOutlineMedium, IconLayersOutlineMedium,
-  IconPanelLeftOutlineMedium, IconPlayOutlineRegular, IconRefreshOutlineRegular, IconSparkleMedium,
-  IconSparkleRegular, IconSpeakerOutlineMedium, IconUploadOutlineMedium, IconUsersOutlineMedium,
+  Button, IconCheckOutlineRegular, IconClockOutlineMedium, IconEyeOutlineMedium, IconFullscreenOutlineMedium,
+  IconLayersOutlineMedium, IconPanelLeftOutlineMedium, IconPlayOutlineRegular, IconRefreshOutlineRegular,
+  IconSparkleMedium, IconSparkleRegular, IconSpeakerOutlineMedium, IconUploadOutlineMedium, IconUsersOutlineMedium,
   SegmentedControl, StateDot, Switch,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
@@ -31,6 +31,7 @@ const ERROR_KEYS: Record<CustomImageError, LabelKey> = {
 }
 
 const SIMPLE_SWITCHES = [
+  { key: 'sizeJitter', hint: 'sizeJitterHint', Icon: IconFullscreenOutlineMedium, marker: 'size-jitter' },
   { key: 'onlyOtherSessions', hint: 'onlyOtherSessionsHint', Icon: IconUsersOutlineMedium, marker: 'other-sessions' },
   { key: 'suppressAutoExpand', hint: 'suppressAutoExpandHint', Icon: IconPanelLeftOutlineMedium, marker: 'quiet-sidebar' },
 ] as const

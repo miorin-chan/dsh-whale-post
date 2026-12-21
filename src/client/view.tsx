@@ -605,6 +605,7 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, t, onActivate, onRefreshGe
         ref={el => registerButton(whale.key, el)}
         type="button"
         className="dwp-btn"
+        style={whale.scale !== 1 ? { ['--dwp-scale' as string]: String(whale.scale) } : undefined}
         aria-label={ariaLabel}
         aria-haspopup={reqItem?.ariaHasPopup}
         aria-expanded={reqItem?.ariaHasPopup ? reqItem.active === true : undefined}

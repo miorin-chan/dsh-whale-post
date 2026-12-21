@@ -30,6 +30,7 @@ const stubPrimitives = {
   IconClockOutlineMedium: noopIcon,
   IconCloseOutlineRegular: noopIcon,
   IconEyeOutlineMedium: noopIcon,
+  IconFullscreenOutlineMedium: noopIcon,
   IconLayersOutlineMedium: noopIcon,
   IconPanelLeftOutlineMedium: noopIcon,
   IconPlayOutlineRegular: noopIcon,
@@ -214,6 +215,9 @@ test('preferences persist, sync across tabs, handle storage failure, and validat
   assert.equal(store.set('maxVisible', 'unlimited'), true)
   assert.equal(storage.getItem(plugin.PREF_KEYS.maxVisible), 'unlimited')
   assert.equal(store.set('soundEnabled', false), true)
+  assert.equal(store.getSnapshot().sizeJitter, false)
+  assert.equal(store.set('sizeJitter', true), true)
+  assert.equal(storage.getItem(plugin.PREF_KEYS.sizeJitter), '1')
   assert.equal(storage.getItem(plugin.PREF_KEYS.skin), 'sticker-whale')
   assert.equal(store.getSnapshot().casualVisit, 'off')
   assert.equal(store.set('casualVisit', 'quick'), true)
@@ -224,10 +228,12 @@ test('preferences persist, sync across tabs, handle storage failure, and validat
   // Simulate cross-tab update & invalid cadence fallback
   storage.setItem(plugin.PREF_KEYS.zone, 'free')
   storage.setItem(plugin.PREF_KEYS.maxVisible, '1')
+  storage.setItem(plugin.PREF_KEYS.sizeJitter, '0')
   storage.setItem(plugin.PREF_KEYS.casualVisit, 'quick')
   for (const l of listeners) l({ key: plugin.PREF_KEYS.zone } as StorageEvent)
   assert.equal(store.getSnapshot().zone, 'free')
   assert.equal(store.getSnapshot().maxVisible, 1)
+  assert.equal(store.getSnapshot().sizeJitter, false)
   assert.equal(store.getSnapshot().casualVisit, 'quick')
   storage.setItem(plugin.PREF_KEYS.casualVisit, 'invalid-range')
   for (const l of listeners) l({ key: plugin.PREF_KEYS.casualVisit } as StorageEvent)
@@ -991,6 +997,7 @@ test('overlay CSS separates smooth hover/focus lift from floating animation, gua
   await connect()
   const css = container.querySelector('style')?.textContent ?? ''
   assert.match(css, /-webkit-app-region:\s*no-drag/)
+  assert.match(css, /\.dwp-btn\s*\{[^}]*transform:\s*scale\(var\(--dwp-scale,\s*1\)\);\s*transform-origin:\s*39px 60px/)
   assert.match(css, /\.dwp-hover-layer\s*\{[^}]*transition:\s*transform\s+320ms/)
   assert.match(css, /:not\(\[data-dragging="true"\]\):not\(\[data-coasting="true"\]\):not\(\[data-swimming="true"\]\)\[data-hovered="true"\]\s+\.dwp-hover-layer\s*\{[^}]*transition:\s*transform/)
   assert.match(css, /:not\(\[data-dragging="true"\]\):not\(\[data-coasting="true"\]\):not\(\[data-swimming="true"\]\)\s+\.dwp-btn:focus-visible\s+\.dwp-hover-layer\s*\{[^}]*transition:\s*transform/)
@@ -1503,4 +1510,43 @@ test('only whale-girl mounts eye patches, blinks via DOM attribute with zero Rea
   await tick(250)
   assert.equal(container.querySelector('.dwp-whale')?.getAttribute('data-phase'), 'diving')
   assert.equal(box()!.getAttribute('data-eye'), 'happy', 'happy squint stays held through dive')
+})
+
+test('sizeJitter rolls ±8% per-whale scale and toggles --dwp-scale on .dwp-btn only', async test => {
+  // Default off stays at exact scale 1; enabling rolls ±8% across request and visitor spawns
+  let r = 0
+  const life = plugin.createWhaleLifecycle({ random: () => r })
+  life.sync({ feed: makeFeed([makeRow('s-off')]), prefs: plugin.DEFAULT_PREFERENCES, geom: WIDE_GEOM, currentSessionId: undefined })
+  assert.equal(life.getSnapshot().whales[0]?.scale, 1)
+
+  const jitterPrefs = { ...plugin.DEFAULT_PREFERENCES, sizeJitter: true }
+  life.sync({ feed: makeFeed([makeRow('s-off')]), prefs: jitterPrefs, geom: WIDE_GEOM, currentSessionId: undefined })
+  assert.equal(life.getSnapshot().whales[0]?.scale, 0.92)
+  r = 1
+  life.sync({ feed: makeFeed([makeRow('s-off'), makeRow('s-max')]), prefs: jitterPrefs, geom: WIDE_GEOM, currentSessionId: undefined })
+  assert.equal(life.getSnapshot().whales.find(w => w.key === 'approvals:s-max')?.scale, 1.08)
+  r = Number.NaN
+  life.summonVisitor()
+  assert.equal(life.getSnapshot().whales.find(w => w.kind === 'visitor')?.scale, 1)
+  life.dispose()
+
+  // React toggle applies --dwp-scale to .dwp-btn (leaving .dwp-whale unscaled) and clears it when toggled off
+  const origRandom = Math.random
+  Math.random = () => 1
+  test.after(() => { Math.random = origRandom })
+  const { container, render, connect } = mountPond(test, [makeRow('s-ui')])
+  await render(null)
+  await connect()
+  const btn = () => container.querySelector<HTMLButtonElement>('.dwp-btn')!
+  const wrap = () => container.querySelector<HTMLElement>('.dwp-whale')!
+  assert.equal(btn().style.getPropertyValue('--dwp-scale'), '', 'off by default')
+  await act(async () => {
+    container.querySelector<HTMLButtonElement>('[data-dsh-whale-size-jitter] [role="switch"]')!.click()
+  })
+  assert.equal(btn().style.getPropertyValue('--dwp-scale'), '1.08')
+  assert.equal(wrap().style.getPropertyValue('--dwp-scale'), '', 'outer wrapper and peek stay unscaled')
+  await act(async () => {
+    container.querySelector<HTMLButtonElement>('[data-dsh-whale-size-jitter] [role="switch"]')!.click()
+  })
+  assert.equal(btn().style.getPropertyValue('--dwp-scale'), '')
 })

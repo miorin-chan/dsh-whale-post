@@ -23,7 +23,7 @@
   以 `(retainedBy.mainView ?? 0) > 0` 识别主视图会话，避免切换会话时误响。
   当条目未提供 `sessionId` 时默认放行，确保第三方或旧版采集源不会漏报。
 - **偏好与自定义形象存储**：使用浏览器 `localStorage` 键
-  `dsh.whale-post.{skin,custom-image,zone,max-visible,sound-enabled,only-other-sessions,suppress-auto-expand,casual-visit}.v1`，
+  `dsh.whale-post.{skin,custom-image,zone,max-visible,sound-enabled,size-jitter,only-other-sessions,suppress-auto-expand,casual-visit}.v1`，
   跨标签监听 `storage` 事件。
   导入本机图片时校验白名单 MIME、文件大小与 SVG 安全规则（拒绝脚本与事件属性），保留动图 GIF 原帧，
   按需缩放静态大图，不上传网络。
