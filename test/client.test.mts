@@ -944,6 +944,11 @@ test('wide bottom composer leaves open side wings, observable boxes skip display
   dom.window.document.getElementById('rb-inner')!.getBoundingClientRect = () => ({ left: 1020, top: 0, right: 1440, bottom: 900, width: 420, height: 900 }) as never
   const withRb = plugin.measurePondGeometry(dom.window.document)
   assert.ok(withRb.safeRight <= 1020 - 14 - plugin.WHALE_HALF_W)
+
+  // Closed rightbar drawer (`aria-hidden="true"`) leaves the right margin open
+  dom.window.document.getElementById('rb-inner')!.setAttribute('aria-hidden', 'true')
+  const closedRb = plugin.measurePondGeometry(dom.window.document)
+  assert.ok(closedRb.safeRight >= 1440 - 14 - plugin.WHALE_HALF_W - 2)
   dom.window.close()
 })
 

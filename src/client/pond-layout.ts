@@ -67,14 +67,21 @@ export function hashUnit(input: string): number {
   return (h >>> 0) / 0x100000000
 }
 
+function isHiddenBox(el: Element): boolean {
+  if (el.getAttribute('aria-hidden') === 'true' || el.hasAttribute('inert')) return true
+  const cs = el.ownerDocument?.defaultView?.getComputedStyle?.(el)
+  return !!cs && (cs.visibility === 'hidden' || cs.display === 'none' || cs.opacity === '0')
+}
+
 /** Walk past `display: contents` wrappers (0x0 rect) to find real rendered boxes. */
 function visibleBoxesOf(el: Element | null): Element[] {
-  if (!el) return []
+  if (!el || isHiddenBox(el)) return []
   const own = el.getBoundingClientRect()
   if (own.width > 1 && own.height > 1) return [el]
   const boxes: Element[] = []
   const walk = (parent: Element, depth: number) => {
     for (const child of Array.from(parent.children)) {
+      if (isHiddenBox(child)) continue
       const r = child.getBoundingClientRect()
       if (r.width > 1 && r.height > 1) boxes.push(child)
       else if (depth < 8) walk(child, depth + 1)
