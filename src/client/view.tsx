@@ -724,10 +724,12 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, t, onActivate, onRefreshGe
         <div className="dwp-submerged" aria-hidden="true">
           <div className="dwp-sub-refract">
             <div className="dwp-body">
-              <div className="dwp-tap-layer" data-tapping={tapping || undefined} data-react={reactAnim ?? undefined}>
-                <div className="dwp-flip">
-                  <img className="dwp-sub-body" src={sprite.src} alt="" draggable={false} />
-                  <img className="dwp-sub-refl" src={sprite.src} alt="" draggable={false} />
+              <div className="dwp-hover-layer">
+                <div className="dwp-tap-layer" data-tapping={tapping || undefined} data-react={reactAnim ?? undefined}>
+                  <div className="dwp-flip">
+                    <img className="dwp-sub-body" src={sprite.src} alt="" draggable={false} />
+                    <img className="dwp-sub-refl" src={sprite.src} alt="" draggable={false} />
+                  </div>
                 </div>
               </div>
             </div>
@@ -736,22 +738,24 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, t, onActivate, onRefreshGe
         </div>
         <div className="dwp-clip">
           <div className="dwp-body">
-            <div className="dwp-tap-layer" data-tapping={tapping || undefined} data-react={reactAnim ?? undefined}>
-              <div className="dwp-flip">
-                {sprite.blinkable ? (
-                  <div ref={eyeBoxRef} className="dwp-sprite-box">
-                    <img className="dwp-sprite" src={sprite.src} alt="" draggable={false} />
-                    {EYE_PATCH_ENTRIES.map(([frame, src]) => (
-                      <img key={frame} className="dwp-eye-patch" data-eye-frame={frame} src={src} alt="" draggable={false} aria-hidden="true" />
-                    ))}
-                  </div>
-                ) : (
-                  <img className={sprite.custom ? 'dwp-sprite dwp-sprite-custom' : 'dwp-sprite'} src={sprite.src} alt="" draggable={false} />
-                )}
+            <div className="dwp-hover-layer">
+              <div className="dwp-tap-layer" data-tapping={tapping || undefined} data-react={reactAnim ?? undefined}>
+                <div className="dwp-flip">
+                  {sprite.blinkable ? (
+                    <div ref={eyeBoxRef} className="dwp-sprite-box">
+                      <img className="dwp-sprite" src={sprite.src} alt="" draggable={false} />
+                      {EYE_PATCH_ENTRIES.map(([frame, src]) => (
+                        <img key={frame} className="dwp-eye-patch" data-eye-frame={frame} src={src} alt="" draggable={false} aria-hidden="true" />
+                      ))}
+                    </div>
+                  ) : (
+                    <img className={sprite.custom ? 'dwp-sprite dwp-sprite-custom' : 'dwp-sprite'} src={sprite.src} alt="" draggable={false} />
+                  )}
+                </div>
+                {whale.kind === 'visitor'
+                  ? <VisitorInteractionOverlay whale={whale} facing={facing} burst={burst} />
+                  : <WhaleBadgeOverlay item={whale.row.item} phase={whale.phase} facing={facing} />}
               </div>
-              {whale.kind === 'visitor'
-                ? <VisitorInteractionOverlay whale={whale} facing={facing} burst={burst} />
-                : <WhaleBadgeOverlay item={whale.row.item} phase={whale.phase} facing={facing} />}
             </div>
           </div>
         </div>

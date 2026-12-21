@@ -977,14 +977,18 @@ test('drag spans full viewport and releasing in a disallowed zone swims back org
   assert.equal(plugin.isAllowedRestPoint(beside, geom, sibling), true)
 })
 
-test('overlay CSS guards hover transforms against dragging/coasting/swimming and marks whales no-drag', async test => {
+test('overlay CSS separates smooth hover/focus lift from floating animation, guards against drag/swim, and marks whales no-drag', async test => {
   const { container, render, connect } = mountPond(test, [makeRow('css-1')])
   await render(null)
   await connect()
   const css = container.querySelector('style')?.textContent ?? ''
   assert.match(css, /-webkit-app-region:\s*no-drag/)
-  assert.match(css, /:not\(\[data-dragging="true"\]\):not\(\[data-coasting="true"\]\):not\(\[data-swimming="true"\]\)\s+\.dwp-btn:hover\s+\.dwp-body/)
+  assert.match(css, /\.dwp-hover-layer\s*\{[^}]*transition:\s*transform\s+320ms/)
+  assert.match(css, /:not\(\[data-dragging="true"\]\):not\(\[data-coasting="true"\]\):not\(\[data-swimming="true"\]\)\[data-hovered="true"\]\s+\.dwp-hover-layer\s*\{[^}]*transition:\s*transform/)
+  assert.match(css, /:not\(\[data-dragging="true"\]\):not\(\[data-coasting="true"\]\):not\(\[data-swimming="true"\]\)\s+\.dwp-btn:focus-visible\s+\.dwp-hover-layer\s*\{[^}]*transition:\s*transform/)
+  assert.doesNotMatch(css, /(?:data-hovered|focus-visible)[\s\S]{0,120}animation:\s*none/)
   assert.match(css, /\.dwp-whale\[data-swimming="true"\]\s+\.dwp-body/)
+  assert.equal(container.querySelectorAll('.dwp-hover-layer').length, 2, 'above-water and submerged bodies share the hover layer')
 })
 
 test('casual visitor lifecycle schedules random visits, enforces click guard, differentiates unpetted vs petted dive, and respects request cap & Inbox Zero', async test => {
