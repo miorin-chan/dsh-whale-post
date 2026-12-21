@@ -33,6 +33,7 @@ const stubPrimitives = {
   IconFullscreenOutlineMedium: noopIcon,
   IconLayersOutlineMedium: noopIcon,
   IconPanelLeftOutlineMedium: noopIcon,
+  IconPinOutlineMedium: noopIcon,
   IconPlayOutlineRegular: noopIcon,
   IconRefreshOutlineRegular: noopIcon,
   IconSparkleMedium: noopIcon,
@@ -1971,3 +1972,281 @@ test('shore whale stays on duty in PondOverlay without Activity Hub, opens circu
   for (const d of disposers.reverse()) d()
 })
 
+test('chat aside (Session Panel / Forge) avoidance respects water zones, real flow bounds, drag swim-back, and buoy', () => {
+  const dom = new JSDOM(
+    '<!doctype html><html><body>'
+    + '<div id="main-panel"><div data-slot="main"><div id="main-inner">'
+    +   '<div data-conversation-content="" data-conversation-variant="main">'
+    +     '<div data-chat-aside=""><div data-slot="conversation.chat.aside">'
+    +       '<span data-session-panel-probe=""></span>'
+    +       '<aside id="sp-main" data-session-panel="docked"></aside>'
+    +     '</div></div>'
+    +     '<div id="chat-flow" data-chat-flow=""></div>'
+    +   '</div>'
+    + '</div></div></div>'
+    + '<div data-conversation-content="" data-conversation-variant="embedded">'
+    +   '<div data-slot="conversation.chat.aside"><aside id="sp-embedded"></aside></div>'
+    +   '<div id="embedded-flow" data-chat-flow=""></div>'
+    + '</div>'
+    + '<div data-composer-seat=""><div data-slot="conversation.composer"><div id="comp-card"></div></div></div>'
+    + '</body></html>',
+  )
+  Object.defineProperty(dom.window, 'innerWidth', { value: 1440 })
+  Object.defineProperty(dom.window, 'innerHeight', { value: 900 })
+  const zero = () => ({ left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 })
+  for (const sel of ['[data-slot="main"]', '[data-slot="conversation.chat.aside"]', '[data-session-panel-probe]', '[data-slot="conversation.composer"]']) {
+    for (const el of dom.window.document.querySelectorAll(sel)) el.getBoundingClientRect = zero as never
+  }
+  dom.window.document.getElementById('main-panel')!.getBoundingClientRect = () => ({ left: 260, top: 0, right: 1440, bottom: 900, width: 1180, height: 900 }) as never
+  dom.window.document.getElementById('main-inner')!.getBoundingClientRect = () => ({ left: 260, top: 0, right: 1440, bottom: 900, width: 1180, height: 900 }) as never
+  dom.window.document.getElementById('sp-main')!.getBoundingClientRect = () => ({ left: 1132, top: 88, right: 1432, bottom: 340, width: 300, height: 252 }) as never
+  dom.window.document.getElementById('sp-embedded')!.getBoundingClientRect = () => ({ left: 400, top: 100, right: 700, bottom: 600, width: 300, height: 500 }) as never
+  // Docked Session Panel shifted the real chat flow left to [332, 1092]
+  dom.window.document.getElementById('chat-flow')!.getBoundingClientRect = () => ({ left: 332, top: 80, right: 1092, bottom: 720, width: 760, height: 640 }) as never
+  dom.window.document.getElementById('embedded-flow')!.getBoundingClientRect = () => ({ left: 50, top: 80, right: 500, bottom: 720, width: 450, height: 640 }) as never
+  dom.window.document.getElementById('comp-card')!.getBoundingClientRect = () => ({ left: 332, top: 750, right: 1092, bottom: 886, width: 760, height: 136 }) as never
+
+  const g = plugin.measurePondGeometry(dom.window.document)
+  assert.deepEqual(g.asideObstacle, { left: 1118, top: 74, right: 1446, bottom: 354 })
+  assert.equal(g.contentLeft, 332, 'measures real shifted main chat flow instead of embedded flow')
+  assert.equal(g.contentRight, 1092)
+
+  // collectObservableLayoutBoxes watches the mounted aside panel and main chat flow (never 0x0 dockProbe or embedded views)
+  const boxes = plugin.collectObservableLayoutBoxes(dom.window.document)
+  assert.ok(boxes.includes(dom.window.document.getElementById('sp-main')!))
+  assert.ok(boxes.includes(dom.window.document.getElementById('chat-flow')!))
+  assert.ok(!boxes.includes(dom.window.document.getElementById('sp-embedded')!))
+
+  // Point inside the open Session Panel is disallowed in margin & dock, but allowed in free
+  const insidePanel = { x: 1280, y: 200 }
+  assert.equal(plugin.isAllowedRestPoint(insidePanel, g, [], 'margin'), false)
+  assert.equal(plugin.isAllowedRestPoint(insidePanel, g, [], 'dock'), false)
+  assert.equal(plugin.isAllowedRestPoint(insidePanel, g, [], 'free'), true)
+
+  // Open right margin BELOW a short Session Panel stays usable
+  assert.equal(plugin.isAllowedRestPoint({ x: 1280, y: 500 }, g, [], 'margin'), true)
+
+  // Releasing a drag over the open Session Panel swims back in margin/dock, but coasts to rest in free
+  const dragMargin = plugin.createDragMotion(insidePanel, insidePanel, 0)
+  plugin.releaseDragMotion(dragMargin, g, [], 100, 'margin')
+  assert.equal(dragMargin.phase, 'swimming')
+  assert.ok(dragMargin.swim && dragMargin.swim.ty >= g.asideObstacle!.bottom + plugin.WHALE_HALF_H, 'margin swim-back glides below short panel instead of onto transcript')
+
+  const dragFree = plugin.createDragMotion(insidePanel, insidePanel, 0)
+  plugin.releaseDragMotion(dragFree, g, [], 100, 'free')
+  assert.equal(dragFree.phase, 'coasting')
+  let freeSettled: { x: number; y: number } | undefined
+  for (let i = 1; i <= 120; i++) {
+    const res = plugin.stepWhaleMotion(dragFree, 100 + i * 16.67, g, [], 'free')
+    if (res.done) { freeSettled = res.finalPoint; break }
+  }
+  assert.ok(freeSettled && plugin.insideObstacle(freeSettled, g.asideObstacle), 'free mode lets a dragged whale rest over the panel')
+
+  // Margin spawns stay clear of the Session Panel across many draws
+  let seed = 7
+  const rng = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 0x100000000 }
+  for (let i = 0; i < 30; i++) {
+    const s = plugin.allocateWhaleSlot({ key: `aside-m:${i}`, zone: 'margin', geom: g, occupied: [], pointer: null, random: rng })
+    assert.equal(plugin.insideObstacle(s, g.asideObstacle), false)
+  }
+
+  // Tall Session Panel reaching the bottom-right pushes dock spawns and buoy clear of it, while free ignores it
+  const tallGeom: PondGeometry = {
+    ...WIDE_GEOM,
+    asideObstacle: { left: 1118, top: 74, right: 1446, bottom: 760 },
+  }
+  const dockSlot = plugin.allocateWhaleSlot({ key: 'aside-dock', zone: 'dock', geom: tallGeom, occupied: [], pointer: null })
+  assert.equal(plugin.insideObstacle(dockSlot, tallGeom.asideObstacle), false, 'dock spawn avoids tall Session Panel')
+  assert.ok(dockSlot.x + plugin.WHALE_HALF_W <= tallGeom.asideObstacle!.left)
+
+  const buoyMargin = plugin.buoyPosition(tallGeom, 'margin')
+  assert.ok(buoyMargin.x + 26 <= tallGeom.asideObstacle!.left, 'buoy moves clear of tall Session Panel in margin/dock')
+  const buoyFree = plugin.buoyPosition(tallGeom, 'free')
+  assert.ok(buoyFree.x > tallGeom.asideObstacle!.left, 'buoy stays at default corner in free mode')
+
+  // Closing the panel (removing <aside>, leaving only 0x0 dockProbe) clears asideObstacle
+  dom.window.document.getElementById('sp-main')!.remove()
+  const closed = plugin.measurePondGeometry(dom.window.document)
+  assert.equal(closed.asideObstacle, undefined)
+  dom.window.close()
+})
+
+test('opening Session Panel slides existing & user-pinned whales aside in margin/dock (preserving active), but leaves free untouched', () => {
+  const closedGeom: PondGeometry = {
+    width: 1440, height: 900,
+    safeLeft: 300, safeRight: 1386, safeTop: 94, safeBottom: 838,
+    contentLeft: 520, contentRight: 1080, narrow: false,
+  }
+  const shortOpenGeom: PondGeometry = {
+    ...closedGeom,
+    asideObstacle: { left: 1118, top: 74, right: 1446, bottom: 340 },
+  }
+  const tallOpenGeom: PondGeometry = {
+    ...closedGeom,
+    asideObstacle: { left: 1118, top: 74, right: 1446, bottom: 860 },
+  }
+
+  // 1) In margin mode, a user-pinned whale in top-right slides below a short panel and emits a wake ripple
+  const life = plugin.createWhaleLifecycle()
+  const rowA = makeRow('a')
+  const rowB = makeRow('b', { active: true })
+  life.sync({ feed: makeFeed([rowA, rowB]), prefs: { ...plugin.DEFAULT_PREFERENCES, zone: 'margin' }, geom: closedGeom, currentSessionId: undefined })
+  life.moveWhale(rowA.key, { x: 1280, y: 180 }, closedGeom, false)
+  life.moveWhale(rowB.key, { x: 1280, y: 260 }, closedGeom, false)
+  const activeBefore = life.getSnapshot().whales.find(w => w.key === rowB.key)!.slot
+
+  life.relayout(shortOpenGeom, 'margin')
+  const snapShort = life.getSnapshot()
+  const whaleA = snapShort.whales.find(w => w.key === rowA.key)!
+  const whaleB = snapShort.whales.find(w => w.key === rowB.key)!
+  assert.equal(plugin.insideObstacle(whaleA.slot, shortOpenGeom.asideObstacle), false, 'pinned whale yields out of short Session Panel')
+  assert.ok(whaleA.slot.y >= shortOpenGeom.asideObstacle!.bottom + plugin.WHALE_HALF_H, 'slides below short panel in right margin')
+  assert.ok(snapShort.ripples.some(r => r.kind === 'wake'), 'emits a gentle wake ripple when sliding aside')
+  assert.deepEqual(whaleB.slot, activeBefore, 'active whale with open dialog is not disturbed')
+
+  // When the panel grows full-height (no room below), margin mode glides across to left margin rather than onto chat text
+  life.relayout(tallOpenGeom, 'margin')
+  const whaleATall = life.getSnapshot().whales.find(w => w.key === rowA.key)!
+  assert.equal(plugin.insideObstacle(whaleATall.slot, tallOpenGeom.asideObstacle), false)
+  assert.ok(whaleATall.slot.x < tallOpenGeom.contentLeft, `full-height panel sends margin whale to left gutter (got x=${whaleATall.slot.x})`)
+  life.dispose()
+
+  // 2) In free mode, opening Session Panel leaves whales untouched; switching from free -> dock yields pinned whale
+  const freeLife = plugin.createWhaleLifecycle()
+  freeLife.sync({ feed: makeFeed([rowA]), prefs: { ...plugin.DEFAULT_PREFERENCES, zone: 'free' }, geom: closedGeom, currentSessionId: undefined })
+  freeLife.moveWhale(rowA.key, { x: 1280, y: 180 }, closedGeom, false)
+  const beforeFree = freeLife.getSnapshot().whales[0].slot
+  freeLife.relayout(shortOpenGeom, 'free')
+  assert.deepEqual(freeLife.getSnapshot().whales[0].slot, beforeFree, 'free mode does not move whales when Session Panel opens')
+
+  freeLife.sync({ feed: makeFeed([rowA]), prefs: { ...plugin.DEFAULT_PREFERENCES, zone: 'dock' }, geom: shortOpenGeom, currentSessionId: undefined })
+  const afterSwitch = freeLife.getSnapshot().whales[0].slot
+  assert.equal(plugin.insideObstacle(afterSwitch, shortOpenGeom.asideObstacle), false, 'switching from free to dock yields pinned whale out of open panel')
+  freeLife.dispose()
+})
+
+test('PondOverlay automatically observes live conversation.chat.aside mount/unmount in React', async test => {
+  const row = makeRow('obs-1')
+  const { container, render, connect, tick } = mountPond(test, [row])
+  const doc = container.ownerDocument
+  Object.defineProperty(doc.defaultView!, 'innerWidth', { value: 1440, configurable: true })
+  Object.defineProperty(doc.defaultView!, 'innerHeight', { value: 900, configurable: true })
+
+  // Build minimal host conversation DOM with an initially closed chat aside slot
+  const host = doc.createElement('div')
+  host.innerHTML = '<div data-slot="main"><div id="m-box"></div>'
+    + '<div data-conversation-content="" data-conversation-variant="main">'
+    + '<div data-chat-aside=""><div data-slot="conversation.chat.aside"><span data-session-panel-probe=""></span></div></div>'
+    + '</div></div>'
+  doc.body.appendChild(host)
+  const zero = () => ({ left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 })
+  host.querySelector('[data-slot="main"]')!.getBoundingClientRect = zero as never
+  host.querySelector('[data-slot="conversation.chat.aside"]')!.getBoundingClientRect = zero as never
+  host.querySelector('[data-session-panel-probe]')!.getBoundingClientRect = zero as never
+  host.querySelector('#m-box')!.getBoundingClientRect = () => ({ left: 260, top: 0, right: 1440, bottom: 900, width: 1180, height: 900 }) as never
+
+  await render(null)
+  await connect()
+  await tick(400)
+
+  const whaleEl = container.querySelector<HTMLElement>('.dwp-whale')!
+  assert.ok(whaleEl)
+  const startLeft = Number.parseFloat(whaleEl.style.left)
+  const startTop = Number.parseFloat(whaleEl.style.top)
+
+  // Dynamically open the Session Panel directly covering where the whale currently sits
+  const asideSlot = host.querySelector('[data-slot="conversation.chat.aside"]')!
+  const panel = doc.createElement('aside')
+  panel.setAttribute('data-session-panel', 'docked')
+  panel.getBoundingClientRect = () => ({
+    left: startLeft - 120, top: Math.max(60, startTop - 80),
+    right: Math.min(1432, startLeft + 120), bottom: startTop + 120,
+    width: 240, height: 200,
+  }) as never
+
+  await act(async () => {
+    asideSlot.appendChild(panel)
+    await Promise.resolve()
+    await Promise.resolve()
+  })
+
+  const movedLeft = Number.parseFloat(whaleEl.style.left)
+  const movedTop = Number.parseFloat(whaleEl.style.top)
+  assert.ok(
+    Math.hypot(movedLeft - startLeft, movedTop - startTop) >= 40,
+    `whale automatically slides clear when Session Panel mounts (from ${startLeft},${startTop} to ${movedLeft},${movedTop})`,
+  )
+  host.remove()
+})
+
+test('dragOverridesZone defaults to false (enforcing zone & panel yield) and when enabled keeps manual placements pinned across zone/panel changes', async test => {
+  assert.equal(plugin.DEFAULT_PREFERENCES.dragOverridesZone, false)
+  const storage = makeMemoryStorage()
+  const store = plugin.createPreferencesStore(storage, null)
+  assert.equal(store.getSnapshot().dragOverridesZone, false)
+  store.set('dragOverridesZone', true)
+  assert.equal(plugin.createPreferencesStore(storage, null).getSnapshot().dragOverridesZone, true)
+  store.dispose()
+
+  const geom: PondGeometry = {
+    width: 1440, height: 900,
+    safeLeft: 300, safeRight: 1386, safeTop: 94, safeBottom: 838,
+    contentLeft: 520, contentRight: 1080, narrow: false,
+    asideObstacle: { left: 1118, top: 74, right: 1446, bottom: 340 },
+  }
+
+  // Default (override = false): margin rejects transcript center; dock rejects top-left; both reject Session Panel
+  assert.equal(plugin.isAllowedRestPoint({ x: 800, y: 300 }, geom, [], 'margin', false), false)
+  assert.equal(plugin.isAllowedRestPoint({ x: 400, y: 200 }, geom, [], 'dock', false), false)
+  assert.equal(plugin.isAllowedRestPoint({ x: 1280, y: 180 }, geom, [], 'margin', false), false)
+  const marginReturn = plugin.findReturnTarget({ x: 640, y: 300 }, geom, [], 'margin', false)
+  assert.ok(marginReturn.x <= geom.contentLeft, 'dropping over transcript swims back to nearest margin')
+  const dockReturn = plugin.findReturnTarget({ x: 400, y: 200 }, geom, [], 'dock', false)
+  assert.ok(dockReturn.y >= geom.safeBottom - 160 && dockReturn.x >= geom.safeRight - 320, 'dropping off dock swims back to bottom-right dock')
+
+  // Override = true: any in-viewport spot (transcript, Session Panel, sidebar) is accepted without swim-back
+  for (const pt of [{ x: 800, y: 300 }, { x: 1280, y: 180 }, { x: 120, y: 200 }]) {
+    assert.equal(plugin.isAllowedRestPoint(pt, geom, [], 'margin', true), true)
+    const drag = plugin.createDragMotion(pt, pt, 0)
+    plugin.releaseDragMotion(drag, geom, [], 100, 'margin', true)
+    assert.equal(drag.phase, 'coasting')
+  }
+
+  // Lifecycle: with override = true, manually placed whale stays put on Session Panel open & zone switch,
+  // and immediately glides back into allowed zone once override is turned off.
+  const closedGeom: PondGeometry = { ...geom, asideObstacle: undefined }
+  const rowA = makeRow('ov-a')
+  const rowB = makeRow('ov-b')
+  const life = plugin.createWhaleLifecycle()
+  const basePrefs = { ...plugin.DEFAULT_PREFERENCES, zone: 'margin' as const, dragOverridesZone: true }
+  life.sync({ feed: makeFeed([rowA, rowB]), prefs: basePrefs, geom: closedGeom, currentSessionId: undefined })
+  life.moveWhale(rowA.key, { x: 1280, y: 180 }, closedGeom, false, true)
+  const pinnedSlot = life.getSnapshot().whales.find(w => w.key === rowA.key)!.slot
+  assert.deepEqual({ x: pinnedSlot.x, y: pinnedSlot.y }, { x: 1280, y: 180 })
+
+  // Opening Session Panel leaves pinned whale in place while unpinned whale stays clear
+  life.relayout(geom, 'margin', true)
+  const afterOpen = life.getSnapshot().whales
+  assert.deepEqual(afterOpen.find(w => w.key === rowA.key)!.slot, pinnedSlot, 'override keeps pinned whale on open Session Panel')
+  assert.equal(plugin.insideObstacle(afterOpen.find(w => w.key === rowB.key)!.slot, geom.asideObstacle), false)
+
+  // Switching zone to dock still preserves pinned whale when override is on
+  life.sync({ feed: makeFeed([rowA, rowB]), prefs: { ...basePrefs, zone: 'dock' }, geom, currentSessionId: undefined })
+  assert.deepEqual(life.getSnapshot().whales.find(w => w.key === rowA.key)!.slot, pinnedSlot, 'override survives zone change')
+
+  // Turning override OFF immediately yields the pinned whale into the active dock zone
+  life.sync({ feed: makeFeed([rowA, rowB]), prefs: { ...basePrefs, zone: 'dock', dragOverridesZone: false }, geom, currentSessionId: undefined })
+  const yielded = life.getSnapshot().whales.find(w => w.key === rowA.key)!.slot
+  assert.equal(plugin.isAllowedRestPoint(yielded, geom, [], 'dock', false), true, 'turning override off brings whale back into dock')
+  life.dispose()
+
+  // Settings UI exposes the switch directly below zone, defaulting to unchecked
+  const { container, render } = mountPond(test, [])
+  await render(null)
+  const row = container.querySelector('[data-dsh-whale-drag-override]')
+  assert.ok(row, 'renders manual placement override switch row')
+  const sw = row.querySelector<HTMLButtonElement>('[role="switch"]')!
+  assert.equal(sw.getAttribute('aria-checked'), 'false')
+  await act(async () => { sw.click() })
+  assert.equal(sw.getAttribute('aria-checked'), 'true')
+})

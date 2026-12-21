@@ -5,9 +5,9 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
 import {
   Button, IconCheckOutlineRegular, IconClockOutlineMedium, IconEyeOutlineMedium, IconFullscreenOutlineMedium,
-  IconLayersOutlineMedium, IconPanelLeftOutlineMedium, IconPlayOutlineRegular, IconRefreshOutlineRegular,
-  IconSparkleMedium, IconSparkleRegular, IconSpeakerOutlineMedium, IconUploadOutlineMedium, IconUserOutlineMedium,
-  IconUsersOutlineMedium, SegmentedControl, StateDot, Switch,
+  IconLayersOutlineMedium, IconPanelLeftOutlineMedium, IconPinOutlineMedium, IconPlayOutlineRegular,
+  IconRefreshOutlineRegular, IconSparkleMedium, IconSparkleRegular, IconSpeakerOutlineMedium, IconUploadOutlineMedium,
+  IconUserOutlineMedium, IconUsersOutlineMedium, SegmentedControl, StateDot, Switch,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import { KnobRow, KnobsPanel } from '@miorin/dsh-plugin-knobs-ui'
@@ -36,11 +36,15 @@ const SIMPLE_SWITCHES = [
   { key: 'suppressAutoExpand', hint: 'suppressAutoExpandHint', Icon: IconPanelLeftOutlineMedium, marker: 'quiet-sidebar' },
 ] as const
 
+const DRAG_OVERRIDE_SWITCH = {
+  key: 'dragOverridesZone', hint: 'dragOverridesZoneHint', Icon: IconPinOutlineMedium, marker: 'drag-override',
+} as const
+
 const SINGLE_VISITOR_SWITCH = {
   key: 'singleVisitor', hint: 'singleVisitorHint', Icon: IconUserOutlineMedium, marker: 'single-visitor',
 } as const
 
-type ToggleSpec = (typeof SIMPLE_SWITCHES)[number] | typeof SINGLE_VISITOR_SWITCH
+type ToggleSpec = (typeof SIMPLE_SWITCHES)[number] | typeof DRAG_OVERRIDE_SWITCH | typeof SINGLE_VISITOR_SWITCH
 
 export function WhaleSettings({ t, bridge, store, sound, visitorSignal }: PropsLocale<typeof NS> & {
   readonly bridge: HubBridge
@@ -177,6 +181,8 @@ export function WhaleSettings({ t, bridge, store, sound, visitorSignal }: PropsL
           />
         }
       />
+
+      {renderSwitch(DRAG_OVERRIDE_SWITCH)}
 
       <KnobRow
         data-dsh-whale-max=""

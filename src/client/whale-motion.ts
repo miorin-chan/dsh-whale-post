@@ -4,6 +4,7 @@ import {
   dragBounds, findReturnTarget, isAllowedRestPoint, sameGeometry,
   type Point, type PondGeometry,
 } from './pond-layout.js'
+import type { WaterZone } from './preferences.js'
 
 export type MotionPhase = 'dragging' | 'coasting' | 'swimming'
 
@@ -20,6 +21,8 @@ export interface SwimPlan {
   readonly amp: number
   readonly sideSign: 1 | -1
   readonly geom: PondGeometry
+  readonly zone?: WaterZone
+  readonly override?: boolean
   elapsed: number
 }
 
@@ -114,8 +117,10 @@ export function updateDragTarget(state: WhaleMotionState, rawTarget: Point, geom
   state.ty = ty
 }
 
-function startSwimPlan(state: WhaleMotionState, geom: PondGeometry, occupied: readonly Point[], fromRest: boolean): void {
-  const target = findReturnTarget({ x: state.x, y: state.y }, geom, occupied)
+function startSwimPlan(
+  state: WhaleMotionState, geom: PondGeometry, occupied: readonly Point[], fromRest: boolean, zone?: WaterZone, override = false,
+): void {
+  const target = findReturnTarget({ x: state.x, y: state.y }, geom, occupied, zone, override)
   const dx = target.x - state.x
   const dy = target.y - state.y
   const dist = Math.hypot(dx, dy)
@@ -142,6 +147,8 @@ function startSwimPlan(state: WhaleMotionState, geom: PondGeometry, occupied: re
     amp: dist < 2 ? 0 : Math.min(14, Math.max(4, dist * 0.06)),
     sideSign,
     geom,
+    zone,
+    override,
     elapsed: 0,
   }
 }
@@ -151,6 +158,8 @@ export function releaseDragMotion(
   geom: PondGeometry,
   occupied: readonly Point[],
   nowMs: number,
+  zone?: WaterZone,
+  override = false,
 ): { readonly phaseChanged: boolean; readonly facingChanged: boolean } {
   const prevPhase = state.phase
   const prevFacing = state.facing
@@ -175,9 +184,9 @@ export function releaseDragMotion(
   state.vy = rvy
   state.vlift += 68 // Gentle buoyant dip as she drops back onto the water surface.
 
-  const allowedNow = isAllowedRestPoint({ x: state.x, y: state.y }, geom, occupied)
+  const allowedNow = isAllowedRestPoint({ x: state.x, y: state.y }, geom, occupied, zone, override)
   if (!allowedNow && Math.hypot(rvx, rvy) < 140) {
-    startSwimPlan(state, geom, occupied, Math.hypot(rvx, rvy) < 40)
+    startSwimPlan(state, geom, occupied, Math.hypot(rvx, rvy) < 40, zone, override)
   } else {
     state.phase = 'coasting'
     state.coastElapsed = 0
@@ -191,10 +200,12 @@ export function startSwimBack(
   state: WhaleMotionState,
   geom: PondGeometry,
   occupied: readonly Point[],
+  zone?: WaterZone,
+  override = false,
 ): { readonly phaseChanged: boolean; readonly facingChanged: boolean } {
   const prevPhase = state.phase
   const prevFacing = state.facing
-  startSwimPlan(state, geom, occupied, true)
+  startSwimPlan(state, geom, occupied, true, zone, override)
   return { phaseChanged: state.phase !== prevPhase, facingChanged: state.facing !== prevFacing }
 }
 
@@ -209,6 +220,8 @@ export function stepWhaleMotion(
   nowMs: number,
   geom: PondGeometry,
   occupied: readonly Point[],
+  zone?: WaterZone,
+  override = false,
 ): MotionStepResult {
   const prevPhase = state.phase
   const prevFacing = state.facing
@@ -219,7 +232,7 @@ export function stepWhaleMotion(
   if (state.phase === 'dragging' || state.phase === 'coasting') {
     const steps = Math.max(1, Math.ceil(dtSec / MAX_SUBSTEP_SEC))
     const h = dtSec / steps
-    const allowedAtStart = state.phase === 'coasting' ? isAllowedRestPoint({ x: state.x, y: state.y }, geom, occupied) : true
+    const allowedAtStart = state.phase === 'coasting' ? isAllowedRestPoint({ x: state.x, y: state.y }, geom, occupied, zone, override) : true
 
     for (let s = 0; s < steps; s++) {
       if (state.phase === 'dragging') {
@@ -265,9 +278,9 @@ export function stepWhaleMotion(
 
     if (state.phase === 'coasting') {
       state.coastElapsed += dtSec
-      const allowedNow = isAllowedRestPoint({ x: state.x, y: state.y }, geom, occupied)
+      const allowedNow = isAllowedRestPoint({ x: state.x, y: state.y }, geom, occupied, zone, override)
       if (!allowedNow && (speed < 115 || state.coastElapsed > 0.45)) {
-        startSwimPlan(state, geom, occupied, false)
+        startSwimPlan(state, geom, occupied, false, zone, override)
         return {
           done: false,
           emitWake: true,
@@ -298,8 +311,8 @@ export function stepWhaleMotion(
 
   // Swimming-back phase: smooth C1 Hermite arc + organic sinusoidal water sway + rhythmic paddling.
   let swim = state.swim
-  if (!swim || !sameGeometry(swim.geom, geom)) {
-    startSwimPlan(state, geom, occupied, false)
+  if (!swim || !sameGeometry(swim.geom, geom) || swim.zone !== zone || swim.override !== override) {
+    startSwimPlan(state, geom, occupied, false, zone, override)
     swim = state.swim!
   }
   swim.elapsed += dtSec

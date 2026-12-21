@@ -18,6 +18,7 @@ export interface WhalePreferences {
   readonly skin: WhaleSkin
   readonly customImage: CustomImageAsset | null
   readonly zone: WaterZone
+  readonly dragOverridesZone: boolean
   readonly maxVisible: MaxVisibleCount
   readonly soundEnabled: boolean
   readonly sizeJitter: boolean
@@ -35,6 +36,7 @@ export const PREF_KEYS: Record<PreferenceKey, string> = {
   skin: 'dsh.whale-post.skin.v1',
   customImage: 'dsh.whale-post.custom-image.v1',
   zone: 'dsh.whale-post.zone.v1',
+  dragOverridesZone: 'dsh.whale-post.drag-overrides-zone.v1',
   maxVisible: 'dsh.whale-post.max-visible.v1',
   soundEnabled: 'dsh.whale-post.sound-enabled.v1',
   sizeJitter: 'dsh.whale-post.size-jitter.v1',
@@ -48,6 +50,7 @@ export const DEFAULT_PREFERENCES: WhalePreferences = {
   skin: 'whale-girl',
   customImage: null,
   zone: 'margin',
+  dragOverridesZone: false,
   maxVisible: 4,
   soundEnabled: true,
   sizeJitter: false,
@@ -166,6 +169,7 @@ function readAll(storage: Storage | null): WhalePreferences {
     skin: skin === 'sticker-whale' || skin === 'whale-girl' || skin === 'custom' ? skin : DEFAULT_PREFERENCES.skin,
     customImage,
     zone: zone === 'margin' || zone === 'free' || zone === 'dock' ? zone : DEFAULT_PREFERENCES.zone,
+    dragOverridesZone: bool(PREF_KEYS.dragOverridesZone, DEFAULT_PREFERENCES.dragOverridesZone),
     maxVisible: maxRaw === '1' ? 1 : maxRaw === '2' ? 2 : maxRaw === '6' ? 6 : maxRaw === '8' ? 8 : maxRaw === 'unlimited' ? 'unlimited' : 4,
     soundEnabled: bool(PREF_KEYS.soundEnabled, DEFAULT_PREFERENCES.soundEnabled),
     sizeJitter: bool(PREF_KEYS.sizeJitter, DEFAULT_PREFERENCES.sizeJitter),

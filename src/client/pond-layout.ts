@@ -17,6 +17,8 @@ export interface PondGeometry {
   readonly narrow: boolean
   /** Optional 2D obstacle box (e.g. centered or docked composer) that resting whales avoid. */
   readonly obstacle?: Box
+  /** Optional 2D obstacle box for the conversation chat aside (e.g. Session Panel / Forge). */
+  readonly asideObstacle?: Box
 }
 
 export interface WhaleSlot {
@@ -49,7 +51,7 @@ export function sameGeometry(a: PondGeometry | undefined, b: PondGeometry): bool
     && a.safeLeft === b.safeLeft && a.safeRight === b.safeRight
     && a.safeTop === b.safeTop && a.safeBottom === b.safeBottom
     && a.contentLeft === b.contentLeft && a.contentRight === b.contentRight
-    && a.narrow === b.narrow && sameBox(a.obstacle, b.obstacle)
+    && a.narrow === b.narrow && sameBox(a.obstacle, b.obstacle) && sameBox(a.asideObstacle, b.asideObstacle)
 }
 
 /** Well-avalanched 32-bit hash (FNV-1a + Murmur3 fmix32) in [0, 1). */
@@ -64,67 +66,88 @@ export function hashUnit(input: string): number {
   return (h >>> 0) / 0x100000000
 }
 
-/** Measure a slot element even when DSH wraps it in nested `display: contents` anchors (0x0 rect). */
-function measureSlotBox(doc: Document, selector: string): Box | null {
-  const el = doc.querySelector<HTMLElement>(selector)
-  if (!el) return null
+/** Walk past `display: contents` wrappers (0x0 rect) to find real rendered boxes. */
+function visibleBoxesOf(el: Element | null): Element[] {
+  if (!el) return []
   const own = el.getBoundingClientRect()
-  if (own.width > 1 && own.height > 1) return { left: own.left, top: own.top, right: own.right, bottom: own.bottom }
-  let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity
+  if (own.width > 1 && own.height > 1) return [el]
+  const boxes: Element[] = []
   const walk = (parent: Element, depth: number) => {
     for (const child of Array.from(parent.children)) {
       const r = child.getBoundingClientRect()
-      if (r.width > 1 && r.height > 1) {
-        if (r.left < left) left = r.left
-        if (r.top < top) top = r.top
-        if (r.right > right) right = r.right
-        if (r.bottom > bottom) bottom = r.bottom
-      } else if (depth < 8) {
-        walk(child, depth + 1)
-      }
+      if (r.width > 1 && r.height > 1) boxes.push(child)
+      else if (depth < 8) walk(child, depth + 1)
     }
   }
   walk(el, 0)
+  return boxes
+}
+
+/** Measure an element even when DSH wraps it in nested `display: contents` anchors (0x0 rect). */
+function measureElementBox(el: Element | null): Box | null {
+  const boxes = visibleBoxesOf(el)
+  if (boxes.length === 0) return null
+  let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity
+  for (const box of boxes) {
+    const r = box.getBoundingClientRect()
+    if (r.left < left) left = r.left
+    if (r.top < top) top = r.top
+    if (r.right > right) right = r.right
+    if (r.bottom > bottom) bottom = r.bottom
+  }
   return left < right && top < bottom ? { left, top, right, bottom } : null
 }
+
+const measureSlotBox = (doc: Document, selector: string): Box | null => measureElementBox(doc.querySelector(selector))
+
+function findMainConversationElement(doc: Document, selector: string): HTMLElement | null {
+  const direct = doc.querySelector<HTMLElement>(`[data-conversation-content][data-conversation-variant="main"] ${selector}`)
+  if (direct) return direct
+  const matches = Array.from(doc.querySelectorAll<HTMLElement>(selector))
+    .filter(el => !el.closest('[data-conversation-variant="embedded"]') && !el.closest('[data-slot="rightbar"]'))
+  return matches.find(el => !!el.closest('[data-slot="main"]')) ?? matches[0] ?? null
+}
+
+/** Locate the main conversation's `conversation.chat.aside` slot, ignoring embedded views and rightbars. */
+export const findMainChatAsideSlot = (doc: Document): HTMLElement | null =>
+  findMainConversationElement(doc, '[data-slot="conversation.chat.aside"]')
 
 /** Find real layout-box elements to watch with ResizeObserver (since `display: contents` never fires it). */
 export function collectObservableLayoutBoxes(doc: Document): Element[] {
   const targets = new Set<Element>()
   if (doc.documentElement) targets.add(doc.documentElement)
 
-  const addBoxForSlot = (selector: string, preferParent: boolean) => {
-    const el = doc.querySelector<HTMLElement>(selector)
+  const addElement = (el: Element | null, preferParent = false) => {
     if (!el) return
-    const own = el.getBoundingClientRect()
-    if (own.width > 1 && own.height > 1) { targets.add(el); return }
-    if (preferParent && el.parentElement) {
+    const boxes = visibleBoxesOf(el)
+    if (preferParent && boxes[0] !== el && el.parentElement) {
       const pr = el.parentElement.getBoundingClientRect()
       if (pr.width > 1 && pr.height > 1) targets.add(el.parentElement)
     }
-    const walk = (parent: Element, depth: number) => {
-      for (const child of Array.from(parent.children)) {
-        const r = child.getBoundingClientRect()
-        if (r.width > 1 && r.height > 1) { targets.add(child); continue }
-        if (depth < 8) walk(child, depth + 1)
-      }
-    }
-    walk(el, 0)
+    for (const box of boxes) targets.add(box)
   }
 
-  addBoxForSlot('[data-slot="main"]', true)
-  addBoxForSlot('[data-slot="rightbar"]', true)
+  addElement(doc.querySelector('[data-slot="main"]'), true)
+  addElement(doc.querySelector('[data-slot="rightbar"]'), true)
+  addElement(findMainChatAsideSlot(doc))
+  addElement(findMainConversationElement(doc, '[data-chat-flow]'))
   const seat = doc.querySelector('[data-composer-seat]')
   if (seat) targets.add(seat)
-  addBoxForSlot('[data-slot="conversation.composer"]', false)
+  addElement(doc.querySelector('[data-slot="conversation.composer"]'))
   return [...targets]
 }
+
+const activeObstacles = (g: PondGeometry, zone?: WaterZone): readonly Box[] =>
+  [g.obstacle, zone !== 'free' ? g.asideObstacle : undefined].filter((box): box is Box => !!box)
 
 export function insideObstacle(p: Point, box: Box | undefined): boolean {
   if (!box) return false
   return p.x + WHALE_HALF_W > box.left && p.x - WHALE_HALF_W < box.right
     && p.y + WHALE_HALF_H > box.top && p.y - WHALE_HALF_H < box.bottom
 }
+
+const insideAnyObstacle = (p: Point, obstacles: readonly Box[]): boolean =>
+  obstacles.some(box => insideObstacle(p, box))
 
 export function measurePondGeometry(doc: Document | null = typeof document === 'undefined' ? null : document): PondGeometry {
   const width = doc?.defaultView?.innerWidth ?? 1280
@@ -134,6 +157,8 @@ export function measurePondGeometry(doc: Document | null = typeof document === '
   let right = width - 14
   let bottom = height - 136
   let obstacle: Box | undefined
+  let asideObstacle: Box | undefined
+  let measuredFlow: Box | null = null
 
   if (doc) {
     const main = measureSlotBox(doc, '[data-slot="main"]')
@@ -150,6 +175,26 @@ export function measurePondGeometry(doc: Document | null = typeof document === '
     const rb = measureSlotBox(doc, '[data-slot="rightbar"]')
     if (rb && rb.right - rb.left >= 40 && rb.right - rb.left < width * 0.55 && rb.right >= width - 8 && rb.left > left + 180) {
       right = Math.min(right, Math.round(rb.left) - 14)
+    }
+
+    const aside = measureElementBox(findMainChatAsideSlot(doc))
+    if (
+      aside
+      && aside.right - aside.left >= 40 && aside.right - aside.left < width * 0.85
+      && aside.bottom - aside.top >= 24
+      && aside.right > left && aside.left < right && aside.bottom > 0 && aside.top < height
+    ) {
+      asideObstacle = {
+        left: Math.round(aside.left) - 14,
+        top: Math.round(aside.top) - 14,
+        right: Math.round(aside.right) + 14,
+        bottom: Math.round(aside.bottom) + 14,
+      }
+    }
+
+    const flow = measureElementBox(findMainConversationElement(doc, '[data-chat-flow]'))
+    if (flow && flow.right - flow.left >= 200 && flow.right - flow.left <= right - left + 40) {
+      measuredFlow = flow
     }
 
     const comp = measureSlotBox(doc, '[data-slot="conversation.composer"]')
@@ -176,15 +221,18 @@ export function measurePondGeometry(doc: Document | null = typeof document === '
 
   const mainW = Math.max(220, right - left)
   const colW = narrow ? mainW : Math.min(mainW, Math.max(680, Math.min(880, Math.round(mainW * 0.64))))
-  const contentLeft = Math.round(left + (mainW - colW) / 2)
+  const fallbackLeft = Math.round(left + (mainW - colW) / 2)
+  const contentLeft = !narrow && measuredFlow ? clamp(Math.round(measuredFlow.left), left, right) : fallbackLeft
+  const contentRight = !narrow && measuredFlow ? clamp(Math.round(measuredFlow.right), contentLeft, right) : fallbackLeft + colW
   const safeTop = 56 + WHALE_HALF_H
   const safeLeft = Math.min(right - WHALE_HALF_W, left + WHALE_HALF_W)
   return {
-    width, height, narrow, contentLeft, contentRight: contentLeft + colW, safeTop,
+    width, height, narrow, contentLeft, contentRight, safeTop,
     safeLeft,
     safeRight: Math.max(safeLeft + 20, right - WHALE_HALF_W),
     safeBottom: Math.max(safeTop + 20, bottom - WHALE_HALF_H),
     ...(obstacle ? { obstacle } : {}),
+    ...(asideObstacle ? { asideObstacle } : {}),
   }
 }
 
@@ -192,13 +240,14 @@ export function facingForPosition(x: number, g: PondGeometry): 'left' | 'right' 
   return x >= (g.safeLeft + g.safeRight) / 2 ? 'left' : 'right'
 }
 
-export function toSlot(x: number, y: number, g: PondGeometry): WhaleSlot {
-  const cx = clamp(Math.round(x), g.safeLeft, g.safeRight)
-  const cy = clamp(Math.round(y), g.safeTop, g.safeBottom)
+export function toSlot(x: number, y: number, g: PondGeometry, free = false): WhaleSlot {
+  const b = free ? dragBounds(g) : { left: g.safeLeft, right: g.safeRight, top: g.safeTop, bottom: g.safeBottom }
+  const cx = clamp(Math.round(x), b.left, b.right)
+  const cy = clamp(Math.round(y), b.top, b.bottom)
   return {
     x: cx, y: cy,
-    nx: clamp((cx - g.safeLeft) / Math.max(1, g.safeRight - g.safeLeft), 0, 1),
-    ny: clamp((cy - g.safeTop) / Math.max(1, g.safeBottom - g.safeTop), 0, 1),
+    nx: clamp((cx - b.left) / Math.max(1, b.right - b.left), 0, 1),
+    ny: clamp((cy - b.top) / Math.max(1, b.bottom - b.top), 0, 1),
     facing: facingForPosition(cx, g),
   }
 }
@@ -215,38 +264,104 @@ export function dragBounds(g: PondGeometry): Box {
   }
 }
 
+const MARGIN_INSET = WHALE_HALF_W * 0.55
+
+const isMarginClear = (p: Point, g: PondGeometry): boolean =>
+  p.x + MARGIN_INSET <= g.contentLeft || p.x - MARGIN_INSET >= g.contentRight
+
+const hasOpenMargin = (g: PondGeometry): boolean =>
+  !g.narrow && ((g.safeRight - (g.contentRight + MARGIN_INSET)) >= 20 || ((g.contentLeft - MARGIN_INSET) - g.safeLeft) >= 20)
+
+function dockBounds(g: PondGeometry, count = 0): Box {
+  const top = Math.max(g.safeTop, g.safeBottom - 160)
+  const aside = g.asideObstacle
+  const asideBlocksBottom = !!aside && aside.bottom + WHALE_HALF_H > g.safeBottom - 16 && aside.left - WHALE_HALF_W < g.safeRight
+  const right = asideBlocksBottom ? clamp(aside.left - WHALE_HALF_W - 10, g.safeLeft, g.safeRight) : g.safeRight
+  const width = Math.max(320, count * 86 + 160)
+  return { left: Math.max(g.safeLeft, right - width), top, right, bottom: g.safeBottom }
+}
+
 /** True when a resting whale at `p` is within the allowed safe water and clear of obstacles/siblings. */
-export function isAllowedRestPoint(p: Point, g: PondGeometry, occupied: readonly Point[] = []): boolean {
+export function isAllowedRestPoint(
+  p: Point, g: PondGeometry, occupied: readonly Point[] = [], zone?: WaterZone, override = false,
+): boolean {
+  if (override) {
+    const b = dragBounds(g)
+    return p.x >= b.left && p.x <= b.right && p.y >= b.top && p.y <= b.bottom
+  }
   if (p.x < g.safeLeft || p.x > g.safeRight || p.y < g.safeTop || p.y > g.safeBottom) return false
-  if (insideObstacle(p, g.obstacle)) return false
+  if (insideAnyObstacle(p, activeObstacles(g, zone))) return false
+  if (zone === 'margin' && hasOpenMargin(g) && !isMarginClear(p, g)) return false
+  if (zone === 'dock') {
+    const d = dockBounds(g, occupied.length)
+    if (p.x < d.left || p.x > d.right || p.y < d.top || p.y > d.bottom) return false
+  }
   const minSep = MIN_WHALE_SPACING * 0.92
   return occupied.every(o => Math.hypot(p.x - o.x, p.y - o.y) >= minSep)
 }
 
-function escapeObstacle(x: number, y: number, ref: Point, g: PondGeometry): Point {
-  const obs = g.obstacle
-  if (!obs || !insideObstacle({ x, y }, obs)) return { x, y }
-  const exits: Point[] = [
-    { x: clamp(x, g.safeLeft, g.safeRight), y: obs.top - WHALE_HALF_H - 10 },
-    { x: clamp(x, g.safeLeft, g.safeRight), y: obs.bottom + WHALE_HALF_H + 10 },
-    { x: obs.left - WHALE_HALF_W - 10, y: clamp(y, g.safeTop, g.safeBottom) },
-    { x: obs.right + WHALE_HALF_W + 10, y: clamp(y, g.safeTop, g.safeBottom) },
-  ].filter(q => q.x >= g.safeLeft && q.x <= g.safeRight && q.y >= g.safeTop && q.y <= g.safeBottom && !insideObstacle(q, obs))
+function pickClosest(points: readonly Point[], ref: Point, g: PondGeometry, zone?: WaterZone, occupiedCount = 0): Point {
+  const clear = zone === 'margin' && hasOpenMargin(g)
+    ? points.filter(q => isMarginClear(q, g))
+    : zone === 'dock'
+      ? (() => { const d = dockBounds(g, occupiedCount); return points.filter(q => q.x >= d.left && q.x <= d.right && q.y >= d.top && q.y <= d.bottom) })()
+      : []
+  return (clear.length ? clear : points).reduce((best, q) =>
+    (Math.hypot(q.x - ref.x, q.y - ref.y) < Math.hypot(best.x - ref.x, best.y - ref.y) ? q : best))
+}
 
-  if (exits.length > 0) {
-    return exits.reduce((best, q) => (Math.hypot(q.x - ref.x, q.y - ref.y) < Math.hypot(best.x - ref.x, best.y - ref.y) ? q : best))
+function escapeObstacles(
+  x: number, y: number, ref: Point, g: PondGeometry, obstacles: readonly Box[], zone?: WaterZone,
+): Point {
+  if (!insideAnyObstacle({ x, y }, obstacles)) return { x, y }
+  const exits: Point[] = []
+  for (const obs of obstacles) {
+    if (!insideObstacle({ x, y }, obs)) continue
+    exits.push(
+      { x: clamp(x, g.safeLeft, g.safeRight), y: obs.top - WHALE_HALF_H - 10 },
+      { x: clamp(x, g.safeLeft, g.safeRight), y: obs.bottom + WHALE_HALF_H + 10 },
+      { x: obs.left - WHALE_HALF_W - 10, y: clamp(y, g.safeTop, g.safeBottom) },
+      { x: obs.right + WHALE_HALF_W + 10, y: clamp(y, g.safeTop, g.safeBottom) },
+    )
   }
-  const fallback = gridFallback(g).filter(q => !insideObstacle(q, obs))
-  if (fallback.length > 0) {
-    return fallback.reduce((best, q) => (Math.hypot(q.x - ref.x, q.y - ref.y) < Math.hypot(best.x - ref.x, best.y - ref.y) ? q : best))
-  }
-  const below = obs.bottom + WHALE_HALF_H + 4
-  const above = obs.top - WHALE_HALF_H - 4
+  const validExits = exits.filter(q =>
+    q.x >= g.safeLeft && q.x <= g.safeRight
+    && q.y >= g.safeTop && q.y <= g.safeBottom
+    && !insideAnyObstacle(q, obstacles),
+  )
+  if (validExits.length > 0) return pickClosest(validExits, ref, g, zone)
+
+  const fallback = gridFallback(g).filter(q => !insideAnyObstacle(q, obstacles))
+  if (fallback.length > 0) return pickClosest(fallback, ref, g, zone)
+
+  const first = obstacles.find(obs => insideObstacle({ x, y }, obs))!
+  const below = first.bottom + WHALE_HALF_H + 4
+  const above = first.top - WHALE_HALF_H - 4
   return { x, y: below <= g.safeBottom ? below : above >= g.safeTop ? above : g.safeBottom }
 }
 
-function resolveCrowding(start: Point, ref: Point, g: PondGeometry, occupied: readonly Point[]): Point {
-  let { x, y } = escapeObstacle(start.x, start.y, ref, g)
+function enforceZoneBounds(pt: Point, ref: Point, g: PondGeometry, obstacles: readonly Box[], occupiedCount: number, zone?: WaterZone): Point {
+  let { x, y } = pt
+  if (zone === 'dock') {
+    const d = dockBounds(g, occupiedCount)
+    x = clamp(x, d.left, d.right)
+    y = clamp(y, d.top, d.bottom)
+  }
+  ;({ x, y } = escapeObstacles(x, y, ref, g, obstacles, zone))
+  if (zone === 'margin' && hasOpenMargin(g) && !isMarginClear({ x, y }, g)) {
+    const leftMax = g.contentLeft - MARGIN_INSET - 4
+    const rightMin = g.contentRight + MARGIN_INSET + 4
+    const sides: Point[] = []
+    if (leftMax >= g.safeLeft) sides.push(escapeObstacles(clamp(Math.round(leftMax), g.safeLeft, g.safeRight), y, ref, g, obstacles, zone))
+    if (rightMin <= g.safeRight) sides.push(escapeObstacles(clamp(Math.round(rightMin), g.safeLeft, g.safeRight), y, ref, g, obstacles, zone))
+    if (sides.length > 0) return pickClosest(sides, ref, g, zone)
+  }
+  return { x, y }
+}
+
+function resolveCrowding(start: Point, ref: Point, g: PondGeometry, occupied: readonly Point[], zone?: WaterZone): Point {
+  const obstacles = activeObstacles(g, zone)
+  let { x, y } = enforceZoneBounds(start, ref, g, obstacles, occupied.length, zone)
   for (let pass = 0; pass < 6; pass++) {
     let pushed = false
     for (const o of occupied) {
@@ -256,7 +371,7 @@ function resolveCrowding(start: Point, ref: Point, g: PondGeometry, occupied: re
       const step = (MIN_WHALE_SPACING - dist) + 4
       x = clamp(Math.round(x + Math.cos(angle) * step), g.safeLeft, g.safeRight)
       y = clamp(Math.round(y + Math.sin(angle) * step), g.safeTop, g.safeBottom)
-      const escaped = escapeObstacle(x, y, ref, g)
+      const escaped = enforceZoneBounds({ x, y }, ref, g, obstacles, occupied.length, zone)
       x = escaped.x
       y = escaped.y
       pushed = true
@@ -264,16 +379,17 @@ function resolveCrowding(start: Point, ref: Point, g: PondGeometry, occupied: re
     if (!pushed) break
   }
   if (occupied.some(o => Math.hypot(x - o.x, y - o.y) < MIN_WHALE_SPACING * 0.85)) {
-    const clear = gridFallback(g).filter(q => !insideObstacle(q, g.obstacle) && occupied.every(o => Math.hypot(q.x - o.x, q.y - o.y) >= MIN_WHALE_SPACING))
-    if (clear.length > 0) {
-      return clear.reduce((best, q) => (Math.hypot(q.x - ref.x, q.y - ref.y) < Math.hypot(best.x - ref.x, best.y - ref.y) ? q : best))
-    }
+    const clear = gridFallback(g).filter(q => !insideAnyObstacle(q, obstacles) && occupied.every(o => Math.hypot(q.x - o.x, q.y - o.y) >= MIN_WHALE_SPACING))
+    if (clear.length > 0) return pickClosest(clear, ref, g, zone, occupied.length)
   }
   return { x, y }
 }
 
 /** Find the nearest graceful allowed landing spot when a whale is released outside safe water. */
-export function findReturnTarget(p: Point, g: PondGeometry, occupied: readonly Point[] = []): WhaleSlot {
+export function findReturnTarget(
+  p: Point, g: PondGeometry, occupied: readonly Point[] = [], zone?: WaterZone, override = false,
+): WhaleSlot {
+  if (override) return toSlot(p.x, p.y, g, true)
   const insetX = Math.min(16, Math.round((g.safeRight - g.safeLeft) * 0.1))
   const insetY = Math.min(14, Math.round((g.safeBottom - g.safeTop) * 0.1))
   const cx = p.x < g.safeLeft ? g.safeLeft + insetX
@@ -282,14 +398,16 @@ export function findReturnTarget(p: Point, g: PondGeometry, occupied: readonly P
   const cy = p.y < g.safeTop ? g.safeTop + insetY
     : p.y > g.safeBottom ? g.safeBottom - insetY
       : Math.round(p.y)
-  const settled = resolveCrowding({ x: clamp(cx, g.safeLeft, g.safeRight), y: clamp(cy, g.safeTop, g.safeBottom) }, p, g, occupied)
+  const settled = resolveCrowding({ x: clamp(cx, g.safeLeft, g.safeRight), y: clamp(cy, g.safeTop, g.safeBottom) }, p, g, occupied, zone)
   return toSlot(settled.x, settled.y, g)
 }
 
-export function clampWhalePosition(anchor: { readonly nx: number; readonly ny: number }, g: PondGeometry, occupied: readonly Point[] = []): WhaleSlot {
+export function clampWhalePosition(
+  anchor: { readonly nx: number; readonly ny: number }, g: PondGeometry, occupied: readonly Point[] = [], zone?: WaterZone,
+): WhaleSlot {
   const x = clamp(Math.round(g.safeLeft + anchor.nx * (g.safeRight - g.safeLeft)), g.safeLeft, g.safeRight)
   const y = clamp(Math.round(g.safeTop + anchor.ny * (g.safeBottom - g.safeTop)), g.safeTop, g.safeBottom)
-  const settled = resolveCrowding({ x, y }, { x, y }, g, occupied)
+  const settled = resolveCrowding({ x, y }, { x, y }, g, occupied, zone)
   return toSlot(settled.x, settled.y, g)
 }
 
@@ -407,9 +525,10 @@ export function allocateWhaleSlot({ key, zone, geom, occupied, pointer, recent =
   })
   const pts = rawPts.map(jitterPoint)
 
+  const obstacles = activeObstacles(geom, zone)
   const clearOthers = (p: Point, d: number) => occupied.every(o => Math.hypot(p.x - o.x, p.y - o.y) >= d)
   const clearPtr = (p: Point) => !pointer || Math.hypot(p.x - pointer.x, p.y - pointer.y) >= POINTER_GUARD_RADIUS
-  const clearObs = (p: Point) => !insideObstacle(p, geom.obstacle)
+  const clearObs = (p: Point) => !insideAnyObstacle(p, obstacles)
   const clearRecent = (p: Point) => recent.every(r => Math.hypot(p.x - r.x, p.y - r.y) >= RECENT_AVOID_RADIUS)
 
   let strict = pts.filter(p => clearObs(p) && clearOthers(p, MIN_WHALE_SPACING) && clearPtr(p))
@@ -452,11 +571,17 @@ export const UNLIMITED_MAX_VISIBLE = 127
 export const effectiveMaxVisible = (requested: MaxVisibleCount, g: PondGeometry): number =>
   requested === 'unlimited' ? UNLIMITED_MAX_VISIBLE : (g.narrow ? Math.min(2, requested) : requested)
 
-export const buoyPosition = (g: PondGeometry): Point => {
+export const buoyPosition = (g: PondGeometry, zone?: WaterZone): Point => {
+  const obstacles = activeObstacles(g, zone)
+  const hits = (px: number, py: number, box: Box) =>
+    px + 26 > box.left && px - 26 < box.right && py + 16 > box.top && py - 16 < box.bottom
   const x = clamp(g.safeRight + 8, 28, g.width - 28)
   const y = clamp(g.safeBottom + 16, g.safeTop, g.height - 28)
-  if (g.obstacle && x + 26 > g.obstacle.left && x - 26 < g.obstacle.right && y + 16 > g.obstacle.top && y - 16 < g.obstacle.bottom) {
-    return { x, y: clamp(g.obstacle.top - 18, g.safeTop, g.height - 28) }
-  }
-  return { x, y }
+  const hit = obstacles.find(box => hits(x, y, box))
+  if (!hit) return { x, y }
+  const candidates: Point[] = [
+    { x, y: clamp(hit.top - 18, g.safeTop, g.height - 28) },
+    { x: clamp(hit.left - 30, 28, g.width - 28), y },
+  ]
+  return candidates.find(c => obstacles.every(box => !hits(c.x, c.y, box))) ?? candidates[0]
 }

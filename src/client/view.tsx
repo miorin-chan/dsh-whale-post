@@ -10,7 +10,7 @@ import type { ActivityItem, HubBridge } from './hub-client.js'
 import type { NS } from './locale.js'
 import type { PhrasesBridge } from './phrases-client.js'
 import {
-  buoyPosition, collectObservableLayoutBoxes, dragBounds, findReturnTarget,
+  buoyPosition, collectObservableLayoutBoxes, dragBounds, findMainChatAsideSlot, findReturnTarget,
   isAllowedRestPoint, measurePondGeometry, sameGeometry,
   type Point, type PondGeometry,
 } from './pond-layout.js'
@@ -238,6 +238,10 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, t, onActivate, onRefreshGe
   const blinkRef = useRef<EyeBlinkController | null>(null)
   const geomRef = useRef(geom)
   geomRef.current = geom
+  const zoneRef = useRef(prefs.zone)
+  zoneRef.current = prefs.zone
+  const overrideRef = useRef(prefs.dragOverridesZone)
+  overrideRef.current = prefs.dragOverridesZone
   const slotRef = useRef(whale.slot)
   slotRef.current = whale.slot
   const motionRef = useRef<'idle' | MotionPhase>('idle')
@@ -333,7 +337,7 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, t, onActivate, onRefreshGe
     motionRef.current = 'idle'
     setMotion('idle')
     setSwimFacing(null)
-    lifecycle.moveWhale(whale.key, pt, g, emitWake)
+    lifecycle.moveWhale(whale.key, pt, g, emitWake, overrideRef.current)
   }
 
   const runLoop = (state: WhaleMotionState) => {
@@ -344,7 +348,7 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, t, onActivate, onRefreshGe
       if (physRef.current !== holder) return
       const g = geomRef.current
       const occupied = lifecycle.occupiedAnchors(whale.key)
-      const res = stepWhaleMotion(state, ts, g, occupied)
+      const res = stepWhaleMotion(state, ts, g, occupied, zoneRef.current, overrideRef.current)
       if (res.done) {
         settleAt(res.finalPoint ?? { x: state.x, y: state.y }, g, res.emitWake)
         return
@@ -443,22 +447,24 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, t, onActivate, onRefreshGe
     const g = onRefreshGeom()
     geomRef.current = g
     const occupied = lifecycle.occupiedAnchors(whale.key)
+    const zone = zoneRef.current
+    const override = overrideRef.current
 
     if (!d.moved) {
       const paused = pausedPosRef.current
       if (!paused) return
       pausedPosRef.current = null
-      if (isAllowedRestPoint(paused, g, occupied)) {
+      if (isAllowedRestPoint(paused, g, occupied, zone, override)) {
         settleAt(paused, g, false)
       } else if (d.reduced) {
         clearMotionDom()
         motionRef.current = 'idle'
         setMotion('idle')
         setSwimFacing(null)
-        lifecycle.moveWhale(whale.key, findReturnTarget(paused, g, occupied), g, false)
+        lifecycle.moveWhale(whale.key, findReturnTarget(paused, g, occupied, zone, override), g, false, override)
       } else {
         const state = createDragMotion(paused, paused, performance.now())
-        startSwimBack(state, g, occupied)
+        startSwimBack(state, g, occupied, zone, override)
         motionRef.current = 'swimming'
         setMotion('swimming')
         setSwimFacing(state.facing)
@@ -470,7 +476,7 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, t, onActivate, onRefreshGe
     skipClick.current = true
     if (d.reduced) {
       const pt = { x: d.lastX, y: d.lastY }
-      if (isAllowedRestPoint(pt, g, occupied)) {
+      if (isAllowedRestPoint(pt, g, occupied, zone, override)) {
         settleAt(pt, g, false)
       } else {
         // In reduced-motion mode, slide cleanly from the release point to the safe spot via CSS transition.
@@ -486,7 +492,7 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, t, onActivate, onRefreshGe
         motionRef.current = 'idle'
         setMotion('idle')
         setSwimFacing(null)
-        lifecycle.moveWhale(whale.key, findReturnTarget(pt, g, occupied), g, false)
+        lifecycle.moveWhale(whale.key, findReturnTarget(pt, g, occupied, zone, override), g, false, override)
       }
       return
     }
@@ -495,10 +501,10 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, t, onActivate, onRefreshGe
     if (!active) return
     if (cancelled) {
       const pt = { x: active.state.x, y: active.state.y }
-      if (isAllowedRestPoint(pt, g, occupied)) {
+      if (isAllowedRestPoint(pt, g, occupied, zone, override)) {
         settleAt(pt, g, false)
       } else {
-        startSwimBack(active.state, g, occupied)
+        startSwimBack(active.state, g, occupied, zone, override)
         motionRef.current = 'swimming'
         setMotion('swimming')
         setSwimFacing(active.state.facing)
@@ -506,7 +512,7 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, t, onActivate, onRefreshGe
       return
     }
 
-    const res = releaseDragMotion(active.state, g, occupied, performance.now())
+    const res = releaseDragMotion(active.state, g, occupied, performance.now(), zone, override)
     if (res.phaseChanged) {
       motionRef.current = active.state.phase
       setMotion(active.state.phase)
@@ -857,13 +863,15 @@ export function PondOverlay({ ctx, bridge, phrasesBridge, prefsStore, sound, vis
     const readFilterSession = () => prefsStore.getSnapshot().onlyOtherSessions ? readMainSession() : undefined
 
     const applyLayout = (): PondGeometry => {
+      if (!observedAside?.isConnected || !observedContent?.isConnected) rebindObservers()
       const next = measurePondGeometry()
       const changed = !sameGeometry(layout, next)
       layout = next
       layoutDirty = false
       if (changed) {
         if (visible) setGeom(next)
-        lifecycle.relayout(next, prefsStore.getSnapshot().zone)
+        const snap = prefsStore.getSnapshot()
+        lifecycle.relayout(next, snap.zone, snap.dragOverridesZone)
       }
       return next
     }
@@ -872,15 +880,11 @@ export function PondOverlay({ ctx, bridge, phrasesBridge, prefsStore, sound, vis
       return applyLayout()
     }
 
-    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => {
-      layoutDirty = true
-      schedule()
-    }) : undefined
-    const rebindObservers = () => {
-      if (!ro) return
-      ro.disconnect()
-      for (const target of collectObservableLayoutBoxes(document)) ro.observe(target)
-    }
+    const ResizeObs = document.defaultView?.ResizeObserver ?? (typeof ResizeObserver !== 'undefined' ? ResizeObserver : undefined)
+    const MutationObs = document.defaultView?.MutationObserver ?? (typeof MutationObserver !== 'undefined' ? MutationObserver : undefined)
+    const observedBoxes = new Set<Element>()
+    let observedAside: Element | null = null
+    let observedContent: Element | null = null
 
     const sync = () => {
       queued = false
@@ -901,15 +905,45 @@ export function PondOverlay({ ctx, bridge, phrasesBridge, prefsStore, sound, vis
     }
     requestSync.current = schedule
     const updateGeom = () => { layoutDirty = true; schedule() }
+    const onAsideAnimationEnd = (e: Event) => {
+      if (e.target instanceof Element && e.target.parentElement === observedAside) updateGeom()
+    }
+    const ro = ResizeObs ? new ResizeObs(updateGeom) : undefined
+    const mo = MutationObs ? new MutationObs(() => {
+      rebindObservers()
+      updateGeom()
+    }) : undefined
+    const rebindObservers = () => {
+      if (ro) {
+        const next = new Set(collectObservableLayoutBoxes(document))
+        for (const el of observedBoxes) if (!next.has(el)) { ro.unobserve(el); observedBoxes.delete(el) }
+        for (const el of next) if (!observedBoxes.has(el)) { ro.observe(el); observedBoxes.add(el) }
+      }
+      const aside = findMainChatAsideSlot(document)
+      const content = aside?.closest('[data-conversation-content]')
+        ?? document.querySelector('[data-conversation-content][data-conversation-variant="main"]')
+        ?? document.querySelector('[data-conversation-content]')
+      if (aside !== observedAside) {
+        observedAside?.removeEventListener('animationend', onAsideAnimationEnd)
+        aside?.addEventListener('animationend', onAsideAnimationEnd)
+      }
+      if (mo && (aside !== observedAside || content !== observedContent)) {
+        mo.disconnect()
+        if (aside) mo.observe(aside, { childList: true })
+        if (content) mo.observe(content, { attributes: true, attributeFilter: ['data-content-phase', 'data-conversation-session'] })
+      }
+      observedAside = aside
+      observedContent = content
+    }
     const stopFeed = hub?.feed.subscribe(schedule)
-    const stopSessions = hub && ctx.sessions.list.subscribe(() => {
+    const stopSessions = ctx.sessions.list.subscribe(() => {
       const nextMain = readMainSession()
       const nextFilter = readFilterSession()
       const sessionChanged = nextMain !== mainSessionId
       mainSessionId = nextMain
-      if (!queued && nextFilter !== currentSessionId) schedule()
+      if (hub && !queued && nextFilter !== currentSessionId) schedule()
       if (sessionChanged && visible) {
-        // Switching between blank/hero and active conversations mounts a new composer box.
+        // Switching between blank/hero and active conversations mounts a new composer/aside box.
         if (rebindRaf !== undefined) caf(rebindRaf)
         rebindRaf = raf(() => {
           rebindRaf = undefined
@@ -944,6 +978,9 @@ export function PondOverlay({ ctx, bridge, phrasesBridge, prefsStore, sound, vis
       window.removeEventListener('pointerdown', onGesture)
       window.removeEventListener('keydown', onGesture)
       document.removeEventListener('visibilitychange', schedule)
+      observedAside?.removeEventListener('animationend', onAsideAnimationEnd)
+      observedBoxes.clear()
+      mo?.disconnect()
       ro?.disconnect()
     }
   }, [ctx, lifecycle, bridge, hub, prefsStore, sound, visitorSignal, visible])
@@ -976,7 +1013,7 @@ export function PondOverlay({ ctx, bridge, phrasesBridge, prefsStore, sound, vis
     }, row.item)
   }
 
-  const buoy = renderPond ? buoyPosition(geom) : null
+  const buoy = renderPond ? buoyPosition(geom, prefs.zone) : null
   const buoyCount = renderPond ? pond.queuedCount + pond.dismissedCount : 0
   const buoyLabel = renderPond
     ? (pond.dismissedCount > 0

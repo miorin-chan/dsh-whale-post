@@ -22,8 +22,15 @@
   回到会话页时沿用当前进度。开启「仅提醒后台会话」时，同一批更新从 `ctx.sessions.list` 和中控台读取最新快照，
   以 `(retainedBy.mainView ?? 0) > 0` 识别主视图会话，避免切换会话时误响。
   当条目未提供 `sessionId` 时默认放行，确保第三方或旧版采集源不会漏报。
+- **会话面板（`conversation.chat.aside`）避让与手动摆放覆盖**：
+  布局测量仅通过主对话的 DSH 公开槽位 `[data-slot="conversation.chat.aside"]`（自动忽略零高探测节
+  点与嵌入对话）与 `[data-chat-flow]` 感知右上角会话面板（如 Forge 等分栏）的 2D 区域，
+  不依赖 Forge 或 `dsh-client-ui-session-panel` 服务。
+  「留白水域」与「安静岸边」模式在新冒头、拖放回游、浮标与动态开关面板时自动避让并让已有小鲸鱼平滑滑开让位，
+  「自由水面」模式不避让会话面板；`dragOverridesZone` 默认关闭（手动拖放仍服从当前水域与面板让位），
+  开启后手动拖放的小鲸鱼在视口边界内保持原位，不受水域切换或面板避让影响。
 - **偏好与自定义形象存储**：使用浏览器 `localStorage` 键
-  `dsh.whale-post.{skin,custom-image,zone,max-visible,sound-enabled,size-jitter,only-other-sessions,suppress-auto-expand,casual-visit,single-visitor}.v1`，
+  `dsh.whale-post.{skin,custom-image,zone,drag-overrides-zone,max-visible,sound-enabled,size-jitter,only-other-sessions,suppress-auto-expand,casual-visit,single-visitor}.v1`，
   跨标签监听 `storage` 事件。
   导入本机图片时校验白名单 MIME、文件大小与 SVG 安全规则（拒绝脚本与事件属性），保留动图 GIF 原帧，
   按需缩放静态大图，不上传网络。

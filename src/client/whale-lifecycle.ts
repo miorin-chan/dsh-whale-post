@@ -2,7 +2,7 @@
 
 import type { ActivityFeedSnapshot, ActivityRow } from './hub-client.js'
 import {
-  allocateWhaleSlot, clampWhalePosition, effectiveMaxVisible, toSlot,
+  allocateWhaleSlot, clampWhalePosition, effectiveMaxVisible, findReturnTarget, isAllowedRestPoint, toSlot,
   type Point, type PondGeometry, type WhaleSlot,
 } from './pond-layout.js'
 import {
@@ -97,8 +97,8 @@ export interface WhaleLifecycleController {
   subscribe(listener: () => void): () => void
   sync(params: SyncInput): void
   setPointer(point: Point | null): void
-  relayout(geom: PondGeometry, zone: WhalePreferences['zone']): void
-  moveWhale(key: string, point: Point, geom: PondGeometry, emitWake: boolean): void
+  relayout(geom: PondGeometry, zone: WhalePreferences['zone'], dragOverridesZone?: boolean): void
+  moveWhale(key: string, point: Point, geom: PondGeometry, emitWake: boolean, dragOverridesZone?: boolean): void
   emitWake(point: Point): void
   occupiedAnchors(excludeKey?: string): Point[]
   hoverWhale(key: string): void
@@ -559,6 +559,8 @@ export function createWhaleLifecycle(options: {
     publish()
   }
 
+  const isFixed = (w: LiveWhale, override: boolean) => w.phase === 'active' || isExiting(w.phase) || (override && w.pinnedByUser)
+
   return {
     getSnapshot: () => snapshot,
     subscribe: (l) => { if (disposed) return () => {}; listeners.add(l); return () => { listeners.delete(l) } },
@@ -567,13 +569,24 @@ export function createWhaleLifecycle(options: {
       const isInitial = !initialFeedSeen && params.feed !== null
       if (params.feed !== null) initialFeedSeen = true
       const zoneChanged = lastSync !== null && lastSync.prefs.zone !== params.prefs.zone
+      const overrideTurnedOff = lastSync !== null && lastSync.prefs.dragOverridesZone && !params.prefs.dragOverridesZone
       const jitterChanged = lastSync !== null && lastSync.prefs.sizeJitter !== params.prefs.sizeJitter
       lastSync = params
-      if (zoneChanged) {
-        const occupied = [...whales.values()].filter(w => w.pinnedByUser).map(w => ({ x: w.slot.x, y: w.slot.y }))
+      if (zoneChanged || overrideTurnedOff) {
+        const override = params.prefs.dragOverridesZone
+        const occupied = [...whales.values()].filter(w => isFixed(w, override)).map(w => ({ x: w.slot.x, y: w.slot.y }))
         for (const w of whales.values()) {
-          if (w.pinnedByUser || isExiting(w.phase)) continue
-          w.slot = allocateWhaleSlot({ key: w.key, zone: params.prefs.zone, geom: params.geom, occupied, pointer, random })
+          if (isFixed(w, override)) continue
+          w.pinnedByUser = false
+          if (overrideTurnedOff && !zoneChanged) {
+            if (!isAllowedRestPoint(w.slot, params.geom, occupied, params.prefs.zone, false)) {
+              const prev = w.slot
+              w.slot = findReturnTarget(w.slot, params.geom, occupied, params.prefs.zone, false)
+              if (Math.hypot(w.slot.x - prev.x, w.slot.y - prev.y) >= 24) spawnRipple('wake', prev.x, prev.y)
+            }
+          } else {
+            w.slot = allocateWhaleSlot({ key: w.key, zone: params.prefs.zone, geom: params.geom, occupied, pointer, random })
+          }
           occupied.push({ x: w.slot.x, y: w.slot.y })
         }
       }
@@ -583,21 +596,32 @@ export function createWhaleLifecycle(options: {
       reconcile(params, isInitial)
     },
     setPointer(p) { pointer = p },
-    relayout(geom, zone) {
+    relayout(geom, zone, dragOverridesZone = lastSync?.prefs.dragOverridesZone ?? false) {
       if (disposed || whales.size === 0) return
-      const occupied: Point[] = []
+      const occupied = [...whales.values()].filter(w => isFixed(w, dragOverridesZone)).map(w => ({ x: w.slot.x, y: w.slot.y }))
+      let changed = false
       for (const w of whales.values()) {
-        w.slot = zone === 'dock' && !w.pinnedByUser
-          ? allocateWhaleSlot({ key: w.key, zone: 'dock', geom, occupied, pointer: null })
-          : clampWhalePosition(w.slot, geom, occupied)
-        occupied.push({ x: w.slot.x, y: w.slot.y })
+        if (w.phase === 'active' || isExiting(w.phase)) continue
+        const prev = w.slot
+        const pinnedFree = dragOverridesZone && w.pinnedByUser
+        const next = pinnedFree
+          ? toSlot(w.slot.x, w.slot.y, geom, true)
+          : zone === 'dock' && !w.pinnedByUser
+            ? allocateWhaleSlot({ key: w.key, zone: 'dock', geom, occupied, pointer: null })
+            : clampWhalePosition(w.slot, geom, occupied, zone)
+        if (next.x !== prev.x || next.y !== prev.y || next.facing !== prev.facing) {
+          w.slot = next
+          changed = true
+          if (Math.hypot(next.x - prev.x, next.y - prev.y) >= 24) spawnRipple('wake', prev.x, prev.y)
+        }
+        if (!pinnedFree) occupied.push({ x: w.slot.x, y: w.slot.y })
       }
-      publish()
+      if (changed) publish()
     },
-    moveWhale(key, pt, geom, emitWake) {
+    moveWhale(key, pt, geom, emitWake, dragOverridesZone = lastSync?.prefs.dragOverridesZone ?? false) {
       const w = whales.get(key)
       if (disposed || !w || isExiting(w.phase)) return
-      w.slot = toSlot(pt.x, pt.y, geom)
+      w.slot = toSlot(pt.x, pt.y, geom, dragOverridesZone)
       w.pinnedByUser = true
       if (emitWake) spawnRipple('wake', w.slot.x, w.slot.y)
       publish()
