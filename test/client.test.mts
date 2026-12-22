@@ -517,11 +517,13 @@ test('sound engine unlocks lazily, throttles emerge, respects mute/hidden, and d
 
   const engine = plugin.createSoundEngine({ now: () => clock, isDocumentHidden: () => hidden, createContext: makeAudioCtx })
   // Before user gesture unlock, emerge does not create AudioContext
+  assert.equal(engine.isUnlocked(), false)
   engine.play('emerge', true)
   assert.equal(created, 0)
 
   // Unlock + emerge plays once and throttles within 350ms
   engine.unlock()
+  assert.equal(engine.isUnlocked(), true)
   assert.equal(created, 1)
   engine.play('emerge', true)
   engine.play('emerge', true)
@@ -555,16 +557,24 @@ test('sound engine unlocks lazily, throttles emerge, respects mute/hidden, and d
   assert.equal(closed, true)
 })
 
-function mountPond(test: TestContext, initialRows: ActivityRow[] = []) {
+function mountPond(test: TestContext, initialRows: ActivityRow[] = [], initialStorage?: Record<string, string>) {
   test.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 })
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { url: 'http://localhost/', pretendToBeVisual: true })
   const notes: number[] = []
-  Object.defineProperty(dom.window, 'AudioContext', { value: function () { return audioContext(hz => notes.push(hz)) } })
+  let audioContexts = 0
+  Object.defineProperty(dom.window, 'AudioContext', {
+    value: function () { audioContexts += 1; return audioContext(hz => notes.push(hz)) },
+  })
   const prevWin = globalThis.window
   const prevDoc = globalThis.document
+  const prevStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
   const prevAct = (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT
   ;(globalThis as Record<string, unknown>).window = dom.window
   ;(globalThis as Record<string, unknown>).document = dom.window.document
+  if (initialStorage) {
+    for (const [k, v] of Object.entries(initialStorage)) dom.window.localStorage.setItem(k, v)
+    Object.defineProperty(globalThis, 'localStorage', { value: dom.window.localStorage, configurable: true, writable: true })
+  }
   ;(globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
 
   let feed = makeFeed(initialRows)
@@ -654,6 +664,10 @@ function mountPond(test: TestContext, initialRows: ActivityRow[] = []) {
     for (const d of effects) d()
     ;(globalThis as Record<string, unknown>).window = prevWin
     ;(globalThis as Record<string, unknown>).document = prevDoc
+    if (initialStorage) {
+      if (prevStorage) Object.defineProperty(globalThis, 'localStorage', prevStorage)
+      else delete (globalThis as Record<string, unknown>).localStorage
+    }
     ;(globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = prevAct
     dom.window.close()
     assert.equal(feedListeners.size, 0)
@@ -662,10 +676,132 @@ function mountPond(test: TestContext, initialRows: ActivityRow[] = []) {
   })
   return {
     container, render, connect, publish, select, notes, activations, feedListeners,
+    audioContexts: () => audioContexts,
     commits: () => commits, suppressed: () => suppressedCount, disconnect: () => detachHub?.(),
     tick: (ms: number) => act(async () => { test.mock.timers.tick(ms) }),
   }
 }
+
+function trackGestureListeners() {
+  const active = { pointerdown: new Set<EventListenerOrEventListenerObject>(), keydown: new Set<EventListenerOrEventListenerObject>() }
+  const origAdd = window.addEventListener.bind(window)
+  const origRemove = window.removeEventListener.bind(window)
+  window.addEventListener = ((type: string, listener: EventListenerOrEventListenerObject | null, opts?: boolean | AddEventListenerOptions) => {
+    if ((type === 'pointerdown' || type === 'keydown') && listener) active[type].add(listener)
+    return origAdd(type, listener, opts)
+  }) as typeof window.addEventListener
+  window.removeEventListener = ((type: string, listener: EventListenerOrEventListenerObject | null, opts?: boolean | EventListenerOptions) => {
+    if ((type === 'pointerdown' || type === 'keydown') && listener) active[type].delete(listener)
+    return origRemove(type, listener, opts)
+  }) as typeof window.removeEventListener
+  return () => ({ pointerdown: active.pointerdown.size, keydown: active.keydown.size })
+}
+
+test('soundEnabled=false skips AudioContext on ordinary gestures while keeping preview working', async test => {
+  const { container, render, connect, publish, notes, audioContexts } = mountPond(test, [], { [plugin.PREF_KEYS.soundEnabled]: '0' })
+  const listeners = trackGestureListeners()
+  await render('plugins')
+  await connect()
+  assert.deepEqual(listeners(), { pointerdown: 0, keydown: 0 })
+
+  window.dispatchEvent(new window.Event('pointerdown'))
+  window.dispatchEvent(new window.Event('keydown'))
+  await act(async () => { publish(makeRow('muted-1')) })
+  assert.equal(audioContexts(), 0, 'ordinary gestures and muted events do not construct AudioContext')
+  assert.deepEqual(notes, [])
+
+  const previewBtn = container.querySelector<HTMLButtonElement>('[data-dsh-whale-sound] button:not([role="switch"])')!
+  assert.ok(previewBtn)
+  await act(async () => { previewBtn.click() })
+  assert.equal(audioContexts(), 1, 'preview constructs AudioContext even while soundEnabled is false')
+  assert.deepEqual(notes, [520])
+
+  await act(async () => { publish(makeRow('muted-1'), makeRow('muted-2')) })
+  assert.deepEqual(notes, [520], 'non-preview cues remain muted after preview')
+  assert.deepEqual(listeners(), { pointerdown: 0, keydown: 0 })
+})
+
+test('toggling soundEnabled from false to true via settings switch unlocks inside click gesture', async test => {
+  const { container, render, connect, publish, notes, commits, audioContexts } = mountPond(test, [], { [plugin.PREF_KEYS.soundEnabled]: '0' })
+  const listeners = trackGestureListeners()
+  await render('plugins')
+  await connect()
+  const hidden = commits()
+  window.dispatchEvent(new window.Event('pointerdown'))
+  window.dispatchEvent(new window.Event('keydown'))
+  assert.equal(audioContexts(), 0)
+
+  await act(async () => {
+    container.querySelector<HTMLButtonElement>('[data-dsh-whale-sound] [role="switch"]')!.click()
+  })
+  assert.equal(audioContexts(), 1, 'enabling sound from the switch unlocks inside the click gesture')
+  assert.deepEqual(listeners(), { pointerdown: 0, keydown: 0 }, 'no redundant gesture listeners remain after click unlock')
+  assert.equal(commits(), hidden, 'toggling sound off-conversation causes zero overlay commits')
+  await act(async () => { publish(makeRow('after-switch')) })
+  assert.deepEqual(notes, [480])
+})
+
+test('re-enabling soundEnabled via storage event arms gesture unlock without premature AudioContext', async test => {
+  const { render, connect, publish, notes, audioContexts } = mountPond(test, [], { [plugin.PREF_KEYS.soundEnabled]: '0' })
+  const listeners = trackGestureListeners()
+  await render('plugins')
+  await connect()
+  window.dispatchEvent(new window.Event('pointerdown'))
+  assert.equal(audioContexts(), 0)
+
+  window.localStorage.setItem(plugin.PREF_KEYS.soundEnabled, '1')
+  await act(async () => { window.dispatchEvent(new window.Event('storage')) })
+  assert.equal(audioContexts(), 0, 'cross-tab enable waits for a real user gesture before creating AudioContext')
+  assert.deepEqual(listeners(), { pointerdown: 1, keydown: 1 })
+  await act(async () => { publish(makeRow('before-gesture')) })
+  assert.equal(audioContexts(), 0)
+  assert.deepEqual(notes, [])
+
+  window.dispatchEvent(new window.Event('keydown'))
+  assert.equal(audioContexts(), 1)
+  assert.deepEqual(listeners(), { pointerdown: 0, keydown: 0 }, 'first gesture detaches both listeners')
+  window.dispatchEvent(new window.Event('pointerdown'))
+  assert.equal(audioContexts(), 1)
+  await act(async () => { publish(makeRow('before-gesture'), makeRow('after-gesture')) })
+  assert.deepEqual(notes, [480])
+})
+
+test('soundEnabled=true unlocks once on initial gesture and cleans up both listeners across panel switches', async test => {
+  const { render, connect, publish, notes, audioContexts } = mountPond(test, [], { [plugin.PREF_KEYS.soundEnabled]: '1' })
+  const listeners = trackGestureListeners()
+  await render('plugins')
+  await connect()
+  assert.equal(audioContexts(), 0)
+  assert.deepEqual(listeners(), { pointerdown: 1, keydown: 1 })
+
+  window.dispatchEvent(new window.Event('pointerdown'))
+  assert.equal(audioContexts(), 1)
+  assert.deepEqual(listeners(), { pointerdown: 0, keydown: 0 })
+  window.dispatchEvent(new window.Event('keydown'))
+  window.dispatchEvent(new window.Event('pointerdown'))
+  assert.equal(audioContexts(), 1)
+
+  await render(null)
+  await render('plugins')
+  assert.deepEqual(listeners(), { pointerdown: 0, keydown: 0 }, 'panel switches do not re-arm unlocked gesture listeners')
+  await act(async () => { publish(makeRow('enabled-1')) })
+  assert.deepEqual(notes, [480])
+})
+
+test('disabling soundEnabled before initial gesture removes armed listeners and skips AudioContext', async test => {
+  const { render, connect, audioContexts } = mountPond(test, [], { [plugin.PREF_KEYS.soundEnabled]: '1' })
+  const listeners = trackGestureListeners()
+  await render('plugins')
+  await connect()
+  assert.deepEqual(listeners(), { pointerdown: 1, keydown: 1 })
+
+  window.localStorage.setItem(plugin.PREF_KEYS.soundEnabled, '0')
+  await act(async () => { window.dispatchEvent(new window.Event('storage')) })
+  assert.deepEqual(listeners(), { pointerdown: 0, keydown: 0 })
+  window.dispatchEvent(new window.Event('pointerdown'))
+  window.dispatchEvent(new window.Event('keydown'))
+  assert.equal(audioContexts(), 0)
+})
 
 test('PondOverlay and WhaleSettings render in React, suppress auto-expand, forward clicks, and hide off conversation', async test => {
   const row = makeRow('42', { title: 'Run tests', subtitle: 'Auth refactor' })

@@ -67,6 +67,11 @@ export function WhaleSettings({ t, bridge, store, sound, visitorSignal }: PropsL
     return ok
   }
 
+  const toggleSound = (next: boolean) => {
+    if (next) sound.unlock()
+    save('soundEnabled', next)
+  }
+
   const onFile = async (file: File | undefined) => {
     if (!file) return
     setImageError(null)
@@ -214,7 +219,7 @@ export function WhaleSettings({ t, bridge, store, sound, visitorSignal }: PropsL
         data-dsh-whale-sound=""
         icon={<IconSpeakerOutlineMedium size={16} />}
         title={t('soundEnabled')}
-        onTitleClick={() => save('soundEnabled', !prefs.soundEnabled)}
+        onTitleClick={() => toggleSound(!prefs.soundEnabled)}
         description={t('soundEnabledHint')}
         descriptionId={`${id}-sound`}
         feedback={failedKey === 'soundEnabled' ? { text: t('saveFailed'), tone: 'alert' } : undefined}
@@ -223,7 +228,7 @@ export function WhaleSettings({ t, bridge, store, sound, visitorSignal }: PropsL
             <Button variant="outline" size="sm" icon={<IconPlayOutlineRegular size={13} />} onClick={() => sound.play('preview', true)}>
               {t('previewSound')}
             </Button>
-            <Switch label={`${heading} · ${t('soundEnabled')}`} checked={prefs.soundEnabled} onChange={next => save('soundEnabled', next)} describedBy={`${id}-sound`} />
+            <Switch label={`${heading} · ${t('soundEnabled')}`} checked={prefs.soundEnabled} onChange={toggleSound} describedBy={`${id}-sound`} />
           </div>
         }
       />

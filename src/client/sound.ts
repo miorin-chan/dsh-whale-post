@@ -1,7 +1,7 @@
 /** Zero-asset Web Audio API waterdrop synthesizer with gesture unlock and safe silent fallback. */
 
 export type SoundCue = 'emerge' | 'tap' | 'dive' | 'clear' | 'preview' | 'pet' | 'pat' | 'happy-dive'
-export interface SoundEngine { unlock(): void; play(cue: SoundCue, enabled: boolean): void; dispose(): void }
+export interface SoundEngine { isUnlocked(): boolean; unlock(): void; play(cue: SoundCue, enabled: boolean): void; dispose(): void }
 
 interface AudioContextLike {
   readonly state: string
@@ -59,6 +59,7 @@ export function createSoundEngine(options: {
   }
 
   return {
+    isUnlocked: () => unlocked,
     unlock() { if (!disposed) { unlocked = true; ensure(true) } },
     play(cue, enabled) {
       if (disposed || (cue !== 'preview' && (!enabled || isHidden()))) return

@@ -914,6 +914,27 @@ export function PondOverlay({ ctx, bridge, phrasesBridge, prefsStore, pondStorag
     window.addEventListener('pagehide', settleAll)
     return () => window.removeEventListener('pagehide', settleAll)
   }, [settleAll])
+  useEffect(() => {
+    let armed = false
+    const detach = () => {
+      if (!armed) return
+      armed = false
+      window.removeEventListener('pointerdown', onGesture)
+      window.removeEventListener('keydown', onGesture)
+    }
+    const onGesture = () => { detach(); sound.unlock() }
+    const sync = () => {
+      if (sound.isUnlocked() || !prefsStore.getSnapshot().soundEnabled) detach()
+      else if (!armed) {
+        armed = true
+        window.addEventListener('pointerdown', onGesture, { passive: true })
+        window.addEventListener('keydown', onGesture, { passive: true })
+      }
+    }
+    const stop = prefsStore.subscribe(sync)
+    sync()
+    return () => { stop(); detach() }
+  }, [prefsStore, sound])
 
   const subscribeNoHubVisitor = useCallback((listener: () => void) => {
     if (!inConversation || hub) return () => {}
@@ -1099,11 +1120,8 @@ export function PondOverlay({ ctx, bridge, phrasesBridge, prefsStore, pondStorag
       return hint !== undefined && lifecycle.dismissVisitorNear(hint)
     })
     const onPointer = (e: PointerEvent) => lifecycle.setPointer({ x: e.clientX, y: e.clientY })
-    const onGesture = () => sound.unlock()
     window.addEventListener('resize', updateGeom)
     window.addEventListener('pointermove', onPointer, { passive: true })
-    window.addEventListener('pointerdown', onGesture, { passive: true, once: true })
-    window.addEventListener('keydown', onGesture, { passive: true, once: true })
     document.addEventListener('visibilitychange', schedule)
     rebindObservers()
     schedule()
@@ -1119,15 +1137,13 @@ export function PondOverlay({ ctx, bridge, phrasesBridge, prefsStore, pondStorag
       stopPhrasesDismiss?.()
       window.removeEventListener('resize', updateGeom)
       window.removeEventListener('pointermove', onPointer)
-      window.removeEventListener('pointerdown', onGesture)
-      window.removeEventListener('keydown', onGesture)
       document.removeEventListener('visibilitychange', schedule)
       observedAside?.removeEventListener('animationend', onAsideAnimationEnd)
       observedBoxes.clear()
       mo?.disconnect()
       ro?.disconnect()
     }
-  }, [ctx, lifecycle, bridge, hub, phrasesBridge, phrasesService, inConversation, prefsStore, sound, visitorSignal, visible])
+  }, [ctx, lifecycle, bridge, hub, phrasesBridge, phrasesService, inConversation, prefsStore, visitorSignal, visible])
 
   if (!prefs || !pond || !geom) return null
   const hasBuoy = pond.queuedCount > 0 || pond.dismissedCount > 0
