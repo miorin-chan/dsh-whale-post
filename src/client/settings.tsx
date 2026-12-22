@@ -109,7 +109,7 @@ export function WhaleSettings({ t, bridge, store, sound, visitorSignal }: PropsL
   }
 
   return (
-    <KnobsPanel scope={PACKAGE_NAME} heading={heading} styles={SETTINGS_EXTRA_STYLES}>
+    <KnobsPanel scope={PACKAGE_NAME} heading={heading} note={t('localOnly')} styles={SETTINGS_EXTRA_STYLES}>
       {hubStatus !== 'connected' && (
         <KnobRow
           data-dsh-whale-hub-notice={hubStatus}

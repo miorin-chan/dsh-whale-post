@@ -1,3 +1,5 @@
+import { withKnobsLabels } from '@miorin/dsh-plugin-knobs-ui'
+
 export const NS = 'dsh-whale-post'
 
 const EN = {
@@ -54,7 +56,8 @@ const EN = {
   shoreWhaleAria: 'Quick-phrases whale, hover for bubbles, click to pet, double-click to pat, right-click to dive',
 } as const
 
-export type LabelKey = keyof typeof EN
+type OwnLabelKey = keyof typeof EN
+export type LabelKey = OwnLabelKey | 'localOnly'
 export type LocaleCode = 'en' | 'zh' | 'ja' | 'de' | 'es' | 'fr' | 'pt' | 'ru'
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
@@ -63,7 +66,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   }
 }
 
-export const LABELS: Record<LocaleCode, Record<LabelKey, string>> = {
+export const LABELS: Record<LocaleCode, Record<LabelKey, string>> = withKnobsLabels<Record<LocaleCode, Record<OwnLabelKey, string>>>({
   en: EN,
   zh: {
     heading: '浮鲸传信',
@@ -352,4 +355,4 @@ export const LABELS: Record<LocaleCode, Record<LabelKey, string>> = {
     shoreAriaLabel: 'Быстрые фразы',
     shoreWhaleAria: 'Кит с быстрыми фразами: наведение — пузырьки, клик — погладить, двойной — похлопать, ПКМ — нырнуть',
   },
-}
+})
