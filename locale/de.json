@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Walpost",
-    "description": "Zeigt offene Freigaben und Fragen aus der Aktivitätszentrale als auftauchende Wale an und öffnet sie per Klick direkt vor Ort."
+    "description": "Zeigt offene Freigaben und Fragen als auftauchende Wale. Ein Klick genügt, um sie direkt zu bearbeiten. Erfordert die Aktivitätszentrale."
   }
 }

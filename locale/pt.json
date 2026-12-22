@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Correio baleia",
-    "description": "Exibe aprovações e perguntas pendentes da central de atividades como baleias que emergem para responder no local."
+    "description": "Transforma aprovações e perguntas pendentes em baleias que emergem no DSH. Clique em uma para resolver ali mesmo. Requer a Central de atividades."
   }
 }

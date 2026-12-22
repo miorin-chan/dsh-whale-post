@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Courrier baleine",
-    "description": "Fait émerger les approbations et questions en attente du centre d'activité sous forme de baleines cliquables sur place."
+    "description": "Transforme les approbations et questions en attente en baleines qui font surface dans DSH. Cliquez sur l’une d’elles pour y répondre sur place. Nécessite le Centre d’activité."
   }
 }

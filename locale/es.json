@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Correo ballena",
-    "description": "Muestra las aprobaciones y preguntas pendientes del centro de actividad como ballenas que emergen para responder al instante."
+    "description": "Convierte las aprobaciones y preguntas pendientes en ballenas que emergen sobre DSH. Haga clic en una para atenderla ahí mismo. Requiere el Centro de actividad."
   }
 }

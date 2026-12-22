@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Whale post",
-    "description": "Surfaces pending approvals and questions from the Activity Hub as breaching whales over the workspace.",
+    "description": "Turns pending approvals and questions into whales that surface over DSH. Click one to handle it on the spot. Requires Activity hub.",
     "detail": "docs/DETAIL.md"
   }
 }
