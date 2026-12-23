@@ -260,20 +260,20 @@ ${POPUP_OPEN} .dwp-peek,
 
 .dwp-peek { min-width: 168px; max-width: 256px; padding: 8px 11px; border-radius: 13px; border: 1px solid var(--dwp-border); background: var(--dwp-bg); color: var(--dwp-text); box-shadow: var(--dwp-shadow); }
 .dwp-peek-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.dwp-peek-kind { flex: 0 0 auto; font-size: 11px; line-height: 16px; font-weight: 600; padding: 0 6px; border-radius: 999px; background: rgba(217, 136, 43, 0.14); color: #c77718; }
+.dwp-peek-kind { flex: 0 0 auto; font-size: 11px; line-height: 16px; font-weight: 600; padding: 0 6px; border-radius: 999px; corner-shape: round; background: rgba(217, 136, 43, 0.14); color: #c77718; }
 .dwp-peek-kind[data-tone="brand"] { background: color-mix(in srgb, var(--dwp-brand) 12%, transparent); color: var(--dwp-brand); }
 .dwp-peek-title { flex: 1 1 auto; min-width: 0; font-size: 12.5px; line-height: 17px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dwp-peek-sub { margin-top: 2px; font-size: 11.5px; line-height: 16px; color: var(--dwp-sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .dwp-visitor-tip {
-  --dwp-popup-gap: 10px; width: max-content; max-width: 280px; padding: 5px 10px; border-radius: 999px;
+  --dwp-popup-gap: 10px; width: max-content; max-width: 280px; padding: 5px 10px; border-radius: 999px; corner-shape: round;
   border: 1px solid var(--dwp-border); background: var(--dwp-bg); color: var(--dwp-sub);
   font-size: 11.5px; line-height: 16px; white-space: nowrap; box-shadow: var(--dwp-shadow);
 }
 
 .dwp-buoy {
   position: fixed; transform: translate(-50%, -50%); pointer-events: auto; -webkit-app-region: no-drag;
-  display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 10px; border-radius: 999px;
+  display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 10px; border-radius: 999px; corner-shape: round;
   border: 1px solid color-mix(in srgb, var(--dwp-brand) 36%, var(--dwp-border));
   background: color-mix(in srgb, var(--dwp-bg) 94%, var(--dwp-brand) 6%); color: var(--dwp-text);
   font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; box-shadow: var(--dwp-shadow); cursor: pointer;
