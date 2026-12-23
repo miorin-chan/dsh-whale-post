@@ -3461,3 +3461,235 @@ test('PondOverlay persists whales, scales, pets, and mid-glide drop positions ac
 
   await s2.unmount()
 })
+
+test('isRightbarFullscreen ignores split/closed/hidden sessions and asymmetric narrow wings escape to the left when room fits', () => {
+  const dom = new JSDOM(
+    '<!doctype html><html><body>'
+    + '<div id="frame">'
+    +   '<div data-rightbar-col=""><div data-slot="rightbar">'
+    +     '<div id="bg-sess" data-sidebar-right-session="bg" hidden="">'
+    +       '<div data-sidebar-right-panel="fullscreen" data-sidebar-right-open=""></div>'
+    +     '</div>'
+    +     '<div id="fg-sess" data-sidebar-right-session="fg">'
+    +       '<div id="fg-panel" data-sidebar-right-panel="push" data-sidebar-right-open=""></div>'
+    +     '</div>'
+    +   '</div></div>'
+    + '</div></body></html>',
+  )
+  const doc = dom.window.document
+  const frame = doc.getElementById('frame')!
+  const fgPanel = doc.getElementById('fg-panel')!
+
+  assert.equal(plugin.isRightbarFullscreen(doc), false, 'ignores hidden background fullscreen and visible split push panel')
+
+  fgPanel.setAttribute('data-sidebar-right-panel', 'fullscreen')
+  assert.equal(plugin.isRightbarFullscreen(doc), true, 'detects active open fullscreen panel immediately during slide-in')
+
+  fgPanel.removeAttribute('data-sidebar-right-open')
+  assert.equal(plugin.isRightbarFullscreen(doc), false, 'ignores collapsed fullscreen panel')
+
+  frame.setAttribute('data-rightbar-fullscreen', '')
+  assert.equal(plugin.isRightbarFullscreen(doc), true, 'detects frame-level data-rightbar-fullscreen marker')
+  dom.window.close()
+
+  // Asymmetric left wing (84px >= 80px rest clearance, < 90px nominal 10px exit pad) vs 112px right wing:
+  // escaping the composer keeps a left-side whale on the left instead of teleporting across to the right.
+  const tightLeftGeom: PondGeometry = {
+    width: 1280, height: 900, narrow: false,
+    safeLeft: 334, safeRight: 1226, safeTop: 94, safeBottom: 848,
+    contentLeft: 414, contentRight: 1118,
+    obstacle: { left: 378, top: 720, right: 1154, bottom: 900 },
+  }
+  const escapedLeft = plugin.clampWhalePosition({ offsetX: -156, y: 740 }, tightLeftGeom, [], 'margin')
+  assert.equal(escapedLeft.x, 334, 'clamps left exit to safeLeft when 84px left wing still clears obstacle')
+  assert.equal(plugin.insideObstacle(escapedLeft, tightLeftGeom.obstacle), false)
+
+  // Counterpart: when left wing is genuinely too narrow (< 80px, e.g. 60px), left exit stays rejected and right wing wins.
+  const blockedLeftGeom: PondGeometry = {
+    ...tightLeftGeom,
+    contentLeft: 390, contentRight: 1094,
+    obstacle: { left: 354, top: 720, right: 1130, bottom: 900 },
+  }
+  const escapedRight = plugin.clampWhalePosition({ offsetX: -156, y: 740 }, blockedLeftGeom, [], 'margin')
+  assert.ok(escapedRight.x >= blockedLeftGeom.obstacle!.right + plugin.WHALE_HALF_W, 'falls back to open right wing when left wing cannot fit a whale')
+  assert.equal(plugin.insideObstacle(escapedRight, blockedLeftGeom.obstacle), false)
+})
+
+function setupFullscreenRightbarHost(doc: Document) {
+  Object.defineProperty(doc.defaultView!, 'innerWidth', { value: 1440, configurable: true })
+  Object.defineProperty(doc.defaultView!, 'innerHeight', { value: 900, configurable: true })
+  const roCallbacks = new Set<() => void>()
+  class MockResizeObserver {
+    readonly #cb: () => void
+    constructor(cb: () => void) { this.#cb = cb; roCallbacks.add(cb) }
+    observe() {}
+    unobserve() {}
+    disconnect() { roCallbacks.delete(this.#cb) }
+  }
+  ;(doc.defaultView as unknown as Record<string, unknown>).ResizeObserver = MockResizeObserver
+
+  const host = doc.createElement('div')
+  host.innerHTML = ''
+    + '<div id="frame">'
+    +   '<div id="main-col"><div data-slot="main"><div id="main-box">'
+    +     '<div data-conversation-content="" data-conversation-variant="main">'
+    +       '<div id="chat-flow" data-chat-flow=""></div>'
+    +       '<div data-composer-seat=""><div data-slot="conversation.composer">'
+    +         '<div id="comp-card" data-composer-card=""></div>'
+    +       '</div></div>'
+    +     '</div>'
+    +   '</div></div></div>'
+    +   '<div data-rightbar-col=""><div data-slot="rightbar">'
+    +     '<div data-sidebar-right-session="s1"><div id="rb-panel" data-sidebar-right-panel="fullscreen" aria-hidden="true"></div></div>'
+    +   '</div></div>'
+    + '</div>'
+  doc.body.appendChild(host)
+  const zero = () => ({ left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 })
+  const box = (l: number, top: number, r: number, b: number) => () => ({ left: l, top, right: r, bottom: b, width: r - l, height: b - top })
+  for (const sel of ['[data-slot="main"]', '[data-slot="rightbar"]', '[data-slot="conversation.composer"]', '[data-sidebar-right-session]']) {
+    host.querySelector(sel)!.getBoundingClientRect = zero as never
+  }
+  const frame = host.querySelector('#frame')!
+  const mainBox = host.querySelector('#main-box')!
+  const flow = host.querySelector('#chat-flow')!
+  const card = host.querySelector('#comp-card')!
+  const rbPanel = host.querySelector('#rb-panel')!
+  const setMainWidth = (right: number) => {
+    mainBox.getBoundingClientRect = box(280, 0, right, 900) as never
+    if (right >= 1200) {
+      flow.getBoundingClientRect = box(485, 92, 1235, 300) as never
+      card.getBoundingClientRect = box(469, 730, 1251, 884) as never
+    } else {
+      flow.getBoundingClientRect = box(296, 92, Math.max(496, right - 16), 300) as never
+      card.getBoundingClientRect = box(296, 730, right - 16, 884) as never
+    }
+  }
+  rbPanel.getBoundingClientRect = box(280, 0, 1440, 900) as never
+  setMainWidth(1440)
+  const fireResize = async () => {
+    await act(async () => {
+      for (const cb of [...roCallbacks]) cb()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+  }
+  return { host, frame, rbPanel, setMainWidth, fireResize }
+}
+
+const LEFT_COMPOSER_SLOT = { x: 380, y: 740, offsetX: -480, facing: 'right' as const }
+const SEEDED_LEFT_POND_STORAGE = () => ({
+  [plugin.PREF_KEYS.zone]: 'margin',
+  [plugin.PREF_KEYS.dragOverridesZone]: '0',
+  [plugin.POND_STATE_STORAGE_KEY]: JSON.stringify({
+    version: 1,
+    recentSpawns: [{ x: 380, y: 740 }],
+    dismissed: [],
+    whales: [{
+      kind: 'visitor',
+      key: plugin.VISITOR_WHALE_KEY,
+      summoned: true,
+      slot: LEFT_COMPOSER_SLOT,
+      scale: 1,
+      spacing: 1,
+      pinnedByUser: true,
+      petCount: 0,
+      patCount: 0,
+    }],
+  }),
+})
+
+test('PondOverlay freezes relayout while rightbar is fullscreen and unfreezes when exiting to close or split view', async t => {
+  const m1 = mountPond(t, [], SEEDED_LEFT_POND_STORAGE())
+  const h1 = setupFullscreenRightbarHost(m1.container.ownerDocument)
+  await m1.render(null)
+  await m1.tick(50)
+
+  const whale = m1.container.querySelector<HTMLElement>('.dwp-whale')!
+  assert.equal(whale.style.left, '380px')
+  assert.equal(whale.style.top, '740px')
+
+  // Open fullscreen rightbar (shrinking main underneath, even overshooting < 220px)
+  await act(async () => {
+    h1.rbPanel.removeAttribute('aria-hidden')
+    h1.rbPanel.setAttribute('data-sidebar-right-open', '')
+    h1.frame.setAttribute('data-rightbar-fullscreen', '')
+    h1.setMainWidth(495)
+    await Promise.resolve()
+  })
+  await h1.fireResize()
+  h1.setMainWidth(680)
+  await h1.fireResize()
+
+  assert.equal(whale.style.left, '380px', 'hidden track squeeze underneath fullscreen rightbar does not move whale')
+  assert.equal(whale.style.top, '740px')
+  const storedDuring = plugin.createPondStateStore(m1.container.ownerDocument.defaultView!.localStorage).load()!
+  assert.deepEqual(storedDuring.whales[0].slot, LEFT_COMPOSER_SLOT, 'persisted offsetX stays untouched during fullscreen rightbar')
+
+  // Close fullscreen rightbar: main snaps back to 1440px, whale stays strictly on the left of the composer
+  await act(async () => {
+    h1.rbPanel.removeAttribute('data-sidebar-right-open')
+    h1.rbPanel.setAttribute('aria-hidden', 'true')
+    h1.frame.removeAttribute('data-rightbar-fullscreen')
+    h1.setMainWidth(1440)
+    await Promise.resolve()
+  })
+  await h1.fireResize()
+  assert.equal(whale.style.left, '380px')
+  assert.equal(whale.style.top, '740px')
+  assert.equal(whale.getAttribute('data-facing'), 'right')
+
+  // Switching from fullscreen to split (push) mode unfreezes via frame MutationObserver even without a ResizeObserver event
+  await act(async () => {
+    h1.rbPanel.removeAttribute('aria-hidden')
+    h1.rbPanel.setAttribute('data-sidebar-right-open', '')
+    h1.frame.setAttribute('data-rightbar-fullscreen', '')
+    h1.setMainWidth(792)
+    await Promise.resolve()
+  })
+  await h1.fireResize()
+  assert.equal(whale.style.left, '380px')
+
+  await act(async () => {
+    h1.rbPanel.setAttribute('data-sidebar-right-panel', 'push')
+    h1.frame.removeAttribute('data-rightbar-fullscreen')
+    await Promise.resolve()
+    await Promise.resolve()
+  })
+  assert.equal(whale.style.left, '334px', 'exiting fullscreen into split view relayouts whale into visible 512px column')
+  assert.ok(Number.parseFloat(whale.style.top) < 700, 'exiting fullscreen into split view lifts whale above narrow composer')
+
+  h1.host.remove()
+})
+
+test('PondOverlay defers cold-load persisted visitor restoration while fullscreen rightbar covers the conversation', async t => {
+  const m2 = mountPond(t, [], SEEDED_LEFT_POND_STORAGE())
+  const h2 = setupFullscreenRightbarHost(m2.container.ownerDocument)
+  h2.rbPanel.removeAttribute('aria-hidden')
+  h2.rbPanel.setAttribute('data-sidebar-right-open', '')
+  h2.frame.setAttribute('data-rightbar-fullscreen', '')
+  h2.setMainWidth(792)
+  await m2.render(null)
+  await m2.tick(50)
+
+  assert.equal(m2.container.querySelector('.dwp-whale'), null, 'persisted visitor waits while fullscreen rightbar covers page on cold load')
+  const storedCold = plugin.createPondStateStore(m2.container.ownerDocument.defaultView!.localStorage).load()!
+  assert.deepEqual(storedCold.whales[0].slot, LEFT_COMPOSER_SLOT, 'cold load under fullscreen rightbar preserves original persisted slot')
+
+  await act(async () => {
+    h2.rbPanel.removeAttribute('data-sidebar-right-open')
+    h2.rbPanel.setAttribute('aria-hidden', 'true')
+    h2.frame.removeAttribute('data-rightbar-fullscreen')
+    h2.setMainWidth(1440)
+    await Promise.resolve()
+    await Promise.resolve()
+  })
+  await h2.fireResize()
+
+  const restored = m2.container.querySelector<HTMLElement>('.dwp-whale')!
+  assert.ok(restored, 'persisted visitor restores once fullscreen rightbar closes')
+  assert.equal(restored.style.left, '380px')
+  assert.equal(restored.style.top, '740px')
+  assert.equal(restored.getAttribute('data-facing'), 'right')
+
+  h2.host.remove()
+})

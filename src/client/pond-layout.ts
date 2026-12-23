@@ -152,6 +152,14 @@ export const findMainChatAsideSlot = (doc: Document): HTMLElement | null =>
 export const findMainComposerSlot = (doc: Document): HTMLElement | null =>
   findMainConversationElement(doc, '[data-slot="conversation.composer"]')
 
+/** True while a fullscreen right sidebar covers the conversation (its hidden grid track still shrinks underneath). */
+export function isRightbarFullscreen(doc: Document | null = typeof document === 'undefined' ? null : document): boolean {
+  if (!doc) return false
+  return !!doc.querySelector(
+    '[data-rightbar-fullscreen], [data-sidebar-right-session]:not([hidden]) [data-sidebar-right-panel="fullscreen"][data-sidebar-right-open]',
+  )
+}
+
 /** Find real layout-box elements to watch with ResizeObserver (since `display: contents` never fires it). */
 export function collectObservableLayoutBoxes(doc: Document): Element[] {
   const targets = new Set<Element>()
@@ -368,8 +376,8 @@ function escapeObstacles(
     exits.push(
       { x: clamp(x, g.safeLeft, g.safeRight), y: obs.top - WHALE_HALF_H - 10 },
       { x: clamp(x, g.safeLeft, g.safeRight), y: obs.bottom + WHALE_HALF_H + 10 },
-      { x: obs.left - WHALE_HALF_W - 10, y: clamp(y, g.safeTop, g.safeBottom) },
-      { x: obs.right + WHALE_HALF_W + 10, y: clamp(y, g.safeTop, g.safeBottom) },
+      { x: Math.max(g.safeLeft, obs.left - WHALE_HALF_W - 10), y: clamp(y, g.safeTop, g.safeBottom) },
+      { x: Math.min(g.safeRight, obs.right + WHALE_HALF_W + 10), y: clamp(y, g.safeTop, g.safeBottom) },
     )
   }
   const validExits = exits.filter(q =>

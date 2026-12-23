@@ -12,7 +12,7 @@ import { PhraseThoughtBubbles } from './phrase-bubbles.js'
 import type { CompatibleQuickPhrases, PhrasesBridge } from './phrases-client.js'
 import {
   buoyPosition, collectObservableLayoutBoxes, dragBounds, findMainChatAsideSlot, findMainComposerSlot,
-  findReturnTarget, isAllowedRestPoint, measurePondGeometry, sameGeometry,
+  findReturnTarget, isAllowedRestPoint, isRightbarFullscreen, measurePondGeometry, sameGeometry,
   type Point, type PondGeometry,
 } from './pond-layout.js'
 import type { PondStateStore } from './pond-storage.js'
@@ -986,6 +986,7 @@ export function PondOverlay({ ctx, bridge, phrasesBridge, prefsStore, pondStorag
     let active = true
     let queued = false
     let layout: PondGeometry | undefined
+    let layoutObscured = false
     let layoutDirty = true
     let currentSessionId: string | undefined
     let mainSessionId: string | undefined
@@ -994,10 +995,18 @@ export function PondOverlay({ ctx, bridge, phrasesBridge, prefsStore, pondStorag
     const readFilterSession = () => prefsStore.getSnapshot().onlyOtherSessions ? readMainSession() : undefined
 
     const applyLayout = (): PondGeometry => {
-      if (!observedAside?.isConnected || !observedContent?.isConnected || !observedComposer?.isConnected) rebindObservers()
+      if (!observedAside?.isConnected || !observedContent?.isConnected || !observedComposer?.isConnected || !observedFrame?.isConnected) {
+        rebindObservers()
+      }
+      const obscured = isRightbarFullscreen(document)
+      if (layout && obscured) {
+        layoutDirty = false
+        return layout
+      }
       const next = measurePondGeometry()
-      const changed = !sameGeometry(layout, next)
+      const changed = !sameGeometry(layout, next) || (layoutObscured && !obscured)
       layout = next
+      layoutObscured = obscured
       layoutDirty = false
       if (changed) {
         if (visible) setGeom(next)
@@ -1017,6 +1026,7 @@ export function PondOverlay({ ctx, bridge, phrasesBridge, prefsStore, pondStorag
     let observedAside: Element | null = null
     let observedContent: Element | null = null
     let observedComposer: Element | null = null
+    let observedFrame: Element | null = null
 
     const sync = (forceReady = false) => {
       queued = false
@@ -1026,14 +1036,15 @@ export function PondOverlay({ ctx, bridge, phrasesBridge, prefsStore, pondStorag
       // A session switch and its pending requests can arrive in either order in one turn.
       currentSessionId = readFilterSession()
       mainSessionId = readMainSession()
-      const surfaceReady = (forceReady || visible) && !(typeof document !== 'undefined' && document.hidden)
+      const obscured = isRightbarFullscreen(document)
+      const surfaceReady = (forceReady || visible) && !obscured && !(typeof document !== 'undefined' && document.hidden)
       lifecycle.sync({
         feed: hub?.feed.getSnapshot() ?? null,
         prefs,
         geom: layout!,
         currentSessionId,
         surfaceReady,
-        conversationActive: inConversation,
+        conversationActive: inConversation && !obscured,
       })
       if (surfaceReady && visitorSignal.consume()) lifecycle.summonVisitor()
     }
@@ -1063,19 +1074,22 @@ export function PondOverlay({ ctx, bridge, phrasesBridge, prefsStore, pondStorag
       const content = aside?.closest('[data-conversation-content]')
         ?? document.querySelector('[data-conversation-content][data-conversation-variant="main"]')
         ?? document.querySelector('[data-conversation-content]')
+      const frame = document.querySelector('[data-rightbar-col]')?.parentElement ?? null
       if (aside !== observedAside) {
         observedAside?.removeEventListener('animationend', onAsideAnimationEnd)
         aside?.addEventListener('animationend', onAsideAnimationEnd)
       }
-      if (mo && (aside !== observedAside || content !== observedContent || composer !== observedComposer)) {
+      if (mo && (aside !== observedAside || content !== observedContent || composer !== observedComposer || frame !== observedFrame)) {
         mo.disconnect()
         if (aside) mo.observe(aside, { childList: true })
         if (composer) mo.observe(composer, { childList: true })
         if (content) mo.observe(content, { attributes: true, attributeFilter: ['data-content-phase', 'data-conversation-session'] })
+        if (frame) mo.observe(frame, { attributes: true, attributeFilter: ['data-rightbar-fullscreen'] })
       }
       observedAside = aside
       observedContent = content
       observedComposer = composer
+      observedFrame = frame
     }
     const stopFeed = hub?.feed.subscribe(schedule)
     const stopSessions = ctx.sessions.list.subscribe(() => {
@@ -1101,7 +1115,7 @@ export function PondOverlay({ ctx, bridge, phrasesBridge, prefsStore, pondStorag
     /** Refresh the pond for a corner signal; false while the phrases handoff cannot act on this page. */
     const syncForCorner = (): boolean => {
       const phrasesSnap = phrasesService?.state.getSnapshot()
-      if (!active || !inConversation || (typeof document !== 'undefined' && document.hidden)
+      if (!active || !inConversation || isRightbarFullscreen(document) || (typeof document !== 'undefined' && document.hidden)
         || !phrasesSnap?.handoffEnabled || phrasesSnap.phrases.length === 0) return false
       layoutDirty = true
       sync(true)

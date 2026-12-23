@@ -4,6 +4,10 @@ All notable changes to `@miorin/dsh-whale-post` are documented in this file.
 
 ## Unreleased
 
+- Froze pond relayout and deferred cold-load hydration while a fullscreen right sidebar covers the conversation,
+  preventing the hidden `rightbarTrack` squeeze underneath from dragging whales or corrupting their saved `offsetX`,
+  and clamped side obstacle exits to safe bounds so narrow side wings beside the composer do not flip whales
+  across to the opposite side.
 - Fixed bottom water-zone measurement in active conversations: unwrapped DSH's full-width transparent composer
   and takeover flex containers (`.composerStack`, `InputBar` `.root`, and takeover wrappers)
   to measure the centered input/dock/takeover cards inside the main conversation,

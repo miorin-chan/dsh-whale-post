@@ -31,6 +31,9 @@
   左侧栏展开/收起或窗口缩放时，
   `clampWhalePosition` 按 `contentCenterX(geom) + offsetX` 与绝对 `y` 重投影并在触及安全边界、
   正文或障碍物时顺势避让，使在场小鲸鱼随会话刚性平移而不被橡皮筋式挤压拉伸。
+  右侧栏处于全屏覆盖态时（`isRightbarFullscreen` 检测 `[data-rightbar-fullscreen]` 或可见的已展开全屏面板），
+  宿主仍会在底层保留压缩后的 `rightbarTrack`；水面在此期间冻结 `relayout`、延后冷启动复原与自动冒头，
+  并通过帧级 `MutationObserver` 监听 `data-rightbar-fullscreen` 移除，待退出全屏（收起或切回分屏）后再按可见布局重算。
 - **会话面板（`conversation.chat.aside`）避让与手动摆放覆盖**：
   布局测量仅通过主对话的 DSH 公开槽位 `[data-slot="conversation.chat.aside"]`（自动忽略零高探测节
   点与嵌入对话）与 `[data-chat-flow]` 感知右上角会话面板（如 Forge 等分栏）的 2D 区域，
@@ -45,48 +48,48 @@
   按需缩放静态大图，不上传网络。
 - **水面状态持久化（`pond-storage.ts`）**：
   使用版本化键 `dsh.whale-post.pond-state.v1` 保存全部非退场小鲸鱼的 `kind`（仅 `'request' | 'visitor'`）、
-  `key`、`slot`（`x`、`y`、`offsetX`、`facing`）、`scale`、`spacing`、`pinnedByUser`、
-  主动召唤标记（`summoned`）与互动计数（`petCount`/`patCount` 或 `interactedViaPond`），
-  以及 `recentSpawns` 与 `dismissed` 队列；写入按序列化 JSON 去重并在空池时自动清理键，
-  解析时严格校验版本、有限数值范围与唯一键（旧版残余的 `kind: 'phrases'` 条目升级后静默跳过）。
-  启动恢复按真实对话页激活时机（`conversationActive`）水合普通小鲸鱼，避免在插件/设置页拿非对话几何覆盖持久化坐标；
-  中控台异步连接前保留待恢复请求，已解决请求不复活并在宽限期后清理；面板切换或 `pagehide` 卸载时，
-  经 `projectedRestPoint` 将进行中的拖动/滑行/回游结算到安全落点并落盘。
+`key`、`slot`（`x`、`y`、`offsetX`、`facing`）、`scale`、`spacing`、`pinnedByUser`、
+主动召唤标记（`summoned`）与互动计数（`petCount`/`patCount` 或 `interactedViaPond`），
+以及 `recentSpawns` 与 `dismissed` 队列；写入按序列化 JSON 去重并在空池时自动清理键，解析时严格校验版本、
+有限数值范围与唯一键（旧版残余的 `kind: 'phrases'` 条目升级后静默跳过）。
+启动恢复按真实对话页激活时机（`conversationActive`）水合普通小鲸鱼，避免在插件/设置页拿非对话几何覆盖持久化坐标；
+中控台异步连接前保留待恢复请求，已解决请求不复活并在宽限期后清理；面板切换或 `pagehide` 卸载时，
+经 `projectedRestPoint` 将进行中的拖动/滑行/回游结算到安全落点并落盘。
 - **单池容量与 4 级驱逐优先级**：
   `createWhaleLifecycle` 与 `pond-storage.ts` 仅维护 `'request' | 'visitor'` 两种实体且完全不感知 Quick Phrases。
-  全池严格受 `liveRequests + liveVisitors <= effectiveMaxVisible`（`unlimited` 实际封顶
-  `UNLIMITED_MAX_VISIBLE = 16`）与普通小鲸鱼配额 `liveVisitors <= (singleVisitor ? 1 : cap)` 约束，
-  所有在场小鲸鱼按单一 4 级驱逐优先级排序：`0`（`casualVisit` 自动冒头）< `1`（待处理请求，
-  按 FIFO 队尾优先 `stashRequest` 暂退回队列）< `2`（用户主动召唤 `summoned: true`，
-  含「招呼一下」与常用附言发光圆角）< `∞`（展开弹窗中的请求 `phase === 'active'`）。
-  自动冒头永不挤人；请求补位只挤 `0` 级闲鱼、绝不反挤 `2` 级主动召唤；用户主动召唤调用统一 `summonVisitor(hint?)`——
-  若带 `hint` 且已有普通小鲸鱼停在目标落点 `MIN_WHALE_SPACING` 内则提升为 `summoned: true` 并泛涟漪，
-  否则按配额与优先级驱逐 1 只（普通鱼满额时先潜远处普通鱼，
-  总池满时将 FIFO 队尾非弹窗请求暂退回队列并即时更新浮标计数）后在 `hint` 附近破水，
-  任意小鲸鱼潜完离场均触发 `scheduleRefill()` + `syncVisitorSchedule()` 使暂退的请求自动按原位置补回；
-  关闭 `casualVisit` 仅清空 `0` 级自动闲鱼，单击 `petWhale`、双击 `patWhale`、右键统一走 `dismissWhale`。
+全池严格受 `liveRequests + liveVisitors <= effectiveMaxVisible`（`unlimited` 实际封顶
+`UNLIMITED_MAX_VISIBLE = 16`）与普通小鲸鱼配额 `liveVisitors <= (singleVisitor ? 1 : cap)` 约束，
+所有在场小鲸鱼按单一 4 级驱逐优先级排序：`0`（`casualVisit` 自动冒头）< `1`（待处理请求，
+按 FIFO 队尾优先 `stashRequest` 暂退回队列）< `2`（用户主动召唤 `summoned: true`，
+含「招呼一下」与常用附言发光圆角）< `∞`（展开弹窗中的请求 `phase === 'active'`）。
+自动冒头永不挤人；请求补位只挤 `0` 级闲鱼、绝不反挤 `2` 级主动召唤；用户主动召唤调用统一 `summonVisitor(hint?)`——
+若带 `hint` 且已有普通小鲸鱼停在目标落点 `MIN_WHALE_SPACING` 内则提升为 `summoned: true` 并泛涟漪，
+否则按配额与优先级驱逐 1 只（普通鱼满额时先潜远处普通鱼，
+总池满时将 FIFO 队尾非弹窗请求暂退回队列并即时更新浮标计数）后在 `hint` 附近破水，
+任意小鲸鱼潜完离场均触发 `scheduleRefill()` + `syncVisitorSchedule()` 使暂退的请求自动按原位置补回；
+关闭 `casualVisit` 仅清空 `0` 级自动闲鱼，单击 `petWhale`、双击 `patWhale`、右键统一走 `dismissWhale`。
 - **常用附言弱连接（`quickPhrases` v1）**：通过 `ctx.inject(['quickPhrases'], ...)` 弱连接 `@miorin/dsh-quick-phrases`，
   不在 `package.json` 声明静态依赖。
   连接后调用 `registerPresenter` 接收发光圆角信号，
   直接转发到 `lifecycle.summonVisitor(hint)` 并返回布尔结果（仅当全池被展开弹窗锁定时返回 `false`，
-  交由常用附言临时回落为独立圆泡）；
-  左键圆角经 `onDismiss` 转发到 `lifecycle.dismissVisitorNear(hint)`，
-  按与召唤相同的落点判定找到角落旁的普通小鲸鱼并潜走，没有时返回 `false`，由常用附言改为召唤；
-  仍在 `emerging` 的小鲸鱼视为刚被移入动作唤出，不会被同一下点击带走；
+  交由常用附言临时回落为独立圆泡）；左键圆角经 `onDismiss` 转发到 `lifecycle.dismissVisitorNear(hint)`，
+  按与召唤相同的落点判定找到角落旁的普通小鲸鱼并潜走，没有时返回 `false`，
+  由常用附言改为召唤；仍在 `emerging` 的小鲸鱼视为刚被移入动作唤出，不会被同一下点击带走；
   视图层在 `PondOverlay` 可见时订阅 `phrasesService.state` 派生 `activePhrasesService`（不订阅击键），
   于 `WHALE_POPUPS.visitor` 中在启用转交且有附言时为**任意**普通小鲸鱼渲染 `PhraseThoughtBubbles`（与 `.dwp-peek`、
   `.dwp-visitor-tip` 共用 `.dwp-popup` CSS 规则），
   关闭转交或清空附言时在场小鲸鱼留在水面并无缝切回 2 秒 `.dwp-visitor-tip`；
   仅在悬停或键盘聚焦时订阅输入框状态并吐出最多 4 枚复用协议 `iconPaths` 的圆形图标泡泡；
-  泡泡角度由纯函数 `phraseFan()`（`phrase-fan.ts`）按数量、落点、缩放与视口计算：
-  先取最小倾角，再翻到水面下方，角落里改用更大半径、更窄张角的外圈；
-  `hoverWedgePath()` 按附言总数生成透明扇形命中区，点破外侧泡泡后指针仍留在悬停范围内；
-  点击经 `applyPhrase` 破泡追加并触发轻拍反馈，按 `⌘Z` 撤销草稿后由 `appliedIds` 自然恢复。
+  泡泡角度由纯函数 `phraseFan()`（`phrase-fan.ts`）按数量、落点、缩放与视口计算：先取最小倾角，再翻到水面下方，
+  角落里改用更大半径、更窄张角的外圈；`hoverWedgePath()` 按附言总数生成透明扇形命中区，
+  点破外侧泡泡后指针仍留在悬停范围内；点击经 `applyPhrase` 破泡追加并触发轻拍反馈，
+  按 `⌘Z` 撤销草稿后由 `appliedIds` 自然恢复。
 - **水滴音效**：基于标准 Web Audio API 实时合成 8 种轻音色（含摸摸、拍拍与开心潜返），首次用户手势时懒解锁，
   标签不可见或音频受限时静默跳过，停用时关闭 `AudioContext`。
-- **水上精灵合成层约束（`styles.ts`）**：`.dwp-body` 在待机浮水态持续运行 `dwp-float` 变换动画；在 Chromium/Blink 中，
-  动画变换子树内部若包含 `filter` 或未提升合成层的非平移 `transform`（缩放、旋转、`scaleX(-1)`），
-  会触发离屏降精度重采样，使 Retina 屏幕下的精灵明显发糊。因此须维持两条约束：
+- **水上精灵合成层约束（`styles.ts`）**：`.dwp-body` 在待机浮水态持续运行 `dwp-float` 变换动画；
+  在 Chromium/Blink 中，动画变换子树内部若包含 `filter` 或未提升合成层的非平移 `transform`（缩放、
+  旋转、`scaleX(-1)`），会触发离屏降精度重采样，使 Retina 屏幕下的精灵明显发糊。
+  因此须维持两条约束：
   ① 精灵阴影与自定义白边统一放在动画子树之外的静止 `.dwp-clip` 上（CSS 先应用 `filter` 再裁 `clip-path`，
   阴影仍在水线处切齐），不给 `.dwp-sprite` 及 `.dwp-body` 后代添加 `filter`；
   ② `.dwp-clip` 内位于 `.dwp-body` 之下的常驻非平移变换层（现为 `.dwp-hover-layer` 与 `.dwp-clip .dwp-flip`，
