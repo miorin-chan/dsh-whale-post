@@ -5,8 +5,8 @@ const POPUP_OPEN = '.dwp-whale:is([data-hovered="true"], [data-focused="true"])'
 const liftRules = (sel: string) => `
   ${sel} .dwp-hover-layer { transform: translateY(-4.5px) scale(1.035); transition: transform 260ms cubic-bezier(0.22, 1.24, 0.36, 1); }
   ${sel} .dwp-water-back, ${sel} .dwp-water-front { transform: scale(1.035); }
-  ${sel} .dwp-sprite { filter: drop-shadow(0 3px 7px rgba(15, 23, 42, 0.14)); }
-  ${sel} .dwp-sprite-custom { filter: drop-shadow(0 0 2px rgba(255, 255, 255, 0.95)) drop-shadow(0 3px 7px rgba(15, 23, 42, 0.18)); }`
+  ${sel} .dwp-clip { filter: drop-shadow(0 3px 7px rgba(15, 23, 42, 0.14)); }
+  ${sel} .dwp-clip:has(.dwp-sprite-custom) { filter: drop-shadow(0 0 2px rgba(255, 255, 255, 0.95)) drop-shadow(0 3px 7px rgba(15, 23, 42, 0.18)); }`
 
 /** A bubble's resting spot: out along its own angle, kept upright; interpolates along the arc when angles change. */
 const FAN_REST = 'rotate(var(--dwp-angle)) translateY(calc(var(--dwp-fan-r) * -1)) rotate(calc(var(--dwp-angle) * -1)) scale(1)'
@@ -146,8 +146,19 @@ ${POPUP_OPEN} { z-index: 4; }
 }
 .dwp-whale[data-phase="active"] .dwp-active-halo { opacity: 1; transform: scale(1); }
 
-/* Curved waterline clip open on top & sides so sticker border and badges never clip */
-.dwp-clip { position: relative; z-index: 3; width: 78px; height: 74px; overflow: visible; clip-path: path("M -28 -28 H 106 V 56 Q 39 65 -28 56 Z"); }
+/* Curved waterline clip open on top & sides so sticker border and badges never clip.
+   Chromium compositor invariant: .dwp-body runs a continuous transform animation (dwp-float);
+   any filter or unpromoted non-translation transform (scale/rotate/scaleX) inside that subtree
+   drops Retina rasterization to low-res resampling. Keep all sprite filters on static .dwp-clip
+   (CSS applies filter before clip-path, so shadows still clip cleanly at the waterline), and
+   promote any descendant of .dwp-body that holds a non-translation transform (.dwp-hover-layer,
+   .dwp-clip .dwp-flip, or any future layer) with will-change: transform. */
+.dwp-clip {
+  position: relative; z-index: 3; width: 78px; height: 74px; overflow: visible;
+  clip-path: path("M -28 -28 H 106 V 56 Q 39 65 -28 56 Z");
+  filter: drop-shadow(0 2px 5px rgba(15, 23, 42, 0.14)); transition: filter 260ms ease;
+}
+.dwp-clip:has(.dwp-sprite-custom) { filter: drop-shadow(0 0 2px rgba(255, 255, 255, 0.95)) drop-shadow(0 2px 5px rgba(15, 23, 42, 0.18)); }
 .dwp-body { position: relative; width: 78px; height: 74px; transform-origin: 39px 60px; will-change: transform, opacity; }
 .dwp-whale[data-phase="emerging"] .dwp-body { animation: dwp-emerge 360ms cubic-bezier(0.22, 1, 0.36, 1) forwards; }
 .dwp-whale[data-phase="floating"] .dwp-body { animation: dwp-float 3.2s ease-in-out infinite; }
@@ -183,15 +194,17 @@ ${liftRules(`${IDLE_FLOAT} .dwp-btn:focus-visible`)}
 }
 
 .dwp-flip { position: relative; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1); }
+/* Keep above-water mirror promoted (see .dwp-clip invariant); underwater .dwp-submerged is intentionally blurred. */
+.dwp-clip .dwp-flip { will-change: transform; }
 .dwp-whale[data-facing="right"] .dwp-flip { transform: scaleX(-1); }
 .dwp-sprite-box { position: relative; width: 74px; height: 74px; transform: translateY(3px); pointer-events: none; }
-.dwp-sprite { width: 74px; height: 74px; object-fit: contain; pointer-events: none; -webkit-user-drag: none; filter: drop-shadow(0 2px 5px rgba(15, 23, 42, 0.14)); transform: translateY(3px); transition: filter 260ms ease; }
+.dwp-sprite { width: 74px; height: 74px; object-fit: contain; pointer-events: none; -webkit-user-drag: none; transform: translateY(3px); }
 .dwp-sprite-box > .dwp-sprite { display: block; transform: none; }
 .dwp-eye-patch { position: absolute; left: 27.2727%; top: 46.8182%; width: 40%; height: 13.6364%; pointer-events: none; -webkit-user-drag: none; opacity: 0; }
 .dwp-sprite-box[data-eye="half"] > .dwp-eye-patch[data-eye-frame="half"],
 .dwp-sprite-box[data-eye="closed"] > .dwp-eye-patch[data-eye-frame="closed"],
 .dwp-sprite-box[data-eye="happy"] > .dwp-eye-patch[data-eye-frame="happy"] { opacity: 1; }
-.dwp-sprite-custom { width: 68px; height: 68px; border-radius: 14px; filter: drop-shadow(0 0 2px rgba(255, 255, 255, 0.95)) drop-shadow(0 2px 5px rgba(15, 23, 42, 0.18)); }
+.dwp-sprite-custom { width: 68px; height: 68px; border-radius: 14px; }
 
 .dwp-overlay-slot { position: absolute; inset: 0; pointer-events: none; overflow: visible; transition: opacity 180ms ease; }
 .dwp-badge-svg { width: 78px; height: 74px; overflow: visible; }
@@ -315,7 +328,7 @@ ${POPUP_OPEN} .dwp-peek,
 @keyframes dwp-breathe-ring { 0%, 100% { transform: scale(0.96); opacity: 0.52; } 50% { transform: scale(1.06); opacity: 0.92; } }
 
 @media (prefers-reduced-motion: reduce) {
-  .dwp-whale, .dwp-btn, .dwp-hover-layer, .dwp-sprite, .dwp-popup, .dwp-buoy, .dwp-active-halo, .dwp-water-back, .dwp-water-front { transition-duration: 140ms !important; }
+  .dwp-whale, .dwp-btn, .dwp-clip, .dwp-hover-layer, .dwp-popup, .dwp-buoy, .dwp-active-halo, .dwp-water-back, .dwp-water-front { transition-duration: 140ms !important; }
   .dwp-hover-layer { transition-timing-function: ease !important; }
   .dwp-flip { transition: none !important; }
   .dwp-whale[data-phase="floating"] .dwp-body, .dwp-whale[data-phase="floating"] .dwp-breathe-ring, .dwp-badge-bob, .dwp-drop { animation: none !important; }

@@ -84,6 +84,13 @@
   点击经 `applyPhrase` 破泡追加并触发轻拍反馈，按 `⌘Z` 撤销草稿后由 `appliedIds` 自然恢复。
 - **水滴音效**：基于标准 Web Audio API 实时合成 8 种轻音色（含摸摸、拍拍与开心潜返），首次用户手势时懒解锁，
   标签不可见或音频受限时静默跳过，停用时关闭 `AudioContext`。
+- **水上精灵合成层约束（`styles.ts`）**：`.dwp-body` 在待机浮水态持续运行 `dwp-float` 变换动画；在 Chromium/Blink 中，
+  动画变换子树内部若包含 `filter` 或未提升合成层的非平移 `transform`（缩放、旋转、`scaleX(-1)`），
+  会触发离屏降精度重采样，使 Retina 屏幕下的精灵明显发糊。因此须维持两条约束：
+  ① 精灵阴影与自定义白边统一放在动画子树之外的静止 `.dwp-clip` 上（CSS 先应用 `filter` 再裁 `clip-path`，
+  阴影仍在水线处切齐），不给 `.dwp-sprite` 及 `.dwp-body` 后代添加 `filter`；
+  ② `.dwp-clip` 内位于 `.dwp-body` 之下的常驻非平移变换层（现为 `.dwp-hover-layer` 与 `.dwp-clip .dwp-flip`，
+  以及后续新增的同类层）必须保留 `will-change: transform`（水下 `.dwp-submerged` 本就带模糊折射，不额外提升）。
 
 ## 验证命令
 
