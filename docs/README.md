@@ -1,7 +1,7 @@
 # 项目文档
 
 - [产品设计](../DESIGN.md)：目标体验、职责边界与可观察验收标准。
-- [开发约定](../AGENTS.local.md)：本仓库开发、测试与发版规则。
+- [开发约定](../AGENTS.md)：本仓库开发、测试与发版规则。
 - [中文说明](../README.zh.md) · [English README](../README.md)
 - [版本记录](../CHANGELOG.md)
 
