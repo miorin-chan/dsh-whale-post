@@ -1,91 +1,53 @@
 import assert from 'node:assert/strict'
-import { createRequire } from 'node:module'
 import { test, type TestContext } from 'node:test'
-import { JSDOM } from 'jsdom'
 import React, { act } from 'react'
-import { createRoot } from 'react-dom/client'
+import {
+  assertEightLocaleParity,
+  createMemoryStorage,
+  createObservableSource,
+  createTestContext,
+  installDomEnvironment,
+  loadClientBundle,
+} from '@miorin/dsh-plugin-test-kit'
 import type { ActivityFeedSnapshot, ActivityItem, ActivityRow, CompatibleActivityHub } from '../src/client/hub-client.js'
 import type { PondGeometry } from '../src/client/pond-layout.js'
 import type { SoundCue } from '../src/client/sound.js'
 
-const require = createRequire(import.meta.url)
-
 type Client = typeof import('../src/client/index.js')
-type Registration = { id: string; factory: (req: (id: string) => unknown) => Client }
-let registration: Registration | undefined
-;(globalThis as Record<string, unknown>).window = {
-  __ModuleLoader__: {
-    load(entry: Registration) { registration = entry },
-  },
-}
-const bundle = '../client.js'
-await import(bundle)
-assert.ok(registration)
-assert.equal(registration.id, '@miorin/dsh-whale-post')
 
-const noopIcon = () => null
-const stubPrimitives = {
-  Button: ({ children, ...props }: Record<string, unknown>) => React.createElement('button', { type: 'button', ...props }, children as React.ReactNode),
-  IconCheckOutlineRegular: noopIcon,
-  IconClockOutlineMedium: noopIcon,
-  IconCloseOutlineRegular: noopIcon,
-  IconEyeOutlineMedium: noopIcon,
-  IconFullscreenOutlineMedium: noopIcon,
-  IconLayersOutlineMedium: noopIcon,
-  IconPanelLeftOutlineMedium: noopIcon,
-  IconPinOutlineMedium: noopIcon,
-  IconPlayOutlineRegular: noopIcon,
-  IconRefreshOutlineRegular: noopIcon,
-  IconSparkleMedium: noopIcon,
-  IconSparkleRegular: noopIcon,
-  IconSpeakerOutlineMedium: noopIcon,
-  IconUploadOutlineMedium: noopIcon,
-  IconUserOutlineMedium: noopIcon,
-  IconUsersOutlineMedium: noopIcon,
-  SegmentedControl: ({ id, label, value, options, onChange }: { id: string; label: string; value: string; options: { value: string; label: string; title?: string }[]; onChange: (v: string) => void }) =>
-    React.createElement('div', { id, role: 'tablist', 'aria-label': label, 'data-value': value },
-      options.map(o => React.createElement('button', { key: o.value, id: `${id}-${o.value}`, type: 'button', role: 'tab', title: o.title, 'aria-selected': o.value === value, onClick: () => onChange(o.value) }, o.label))),
-  StateDot: ({ state }: { state: string }) => React.createElement('span', { 'data-state-dot': state }),
-  Switch: ({ label, checked, onChange }: { label: string; checked: boolean; onChange: (v: boolean) => void }) =>
-    React.createElement('button', { type: 'button', role: 'switch', 'aria-label': label, 'aria-checked': checked, onClick: () => onChange(!checked) }),
-  Tooltip: ({ label, openOnClick, disabled, children }: {
-    label?: string | (() => string); openOnClick?: boolean; disabled?: boolean; children: React.ReactElement<{ onClick?: (e: unknown) => void }>
-  }) => {
-    const [open, setOpen] = React.useState(false)
-    const anchor = openOnClick
-      ? React.cloneElement(children, {
-          onClick: (e: unknown) => {
-            children.props.onClick?.(e)
-            if (!disabled) setOpen(prev => !prev)
-          },
-        })
-      : children
-    const text = open && !disabled ? (typeof label === 'function' ? label() : label) : null
-    return React.createElement(React.Fragment, null,
-      anchor,
-      text ? React.createElement('span', { role: 'tooltip', 'data-stub-tooltip': '' }, text) : null,
-    )
+const loaded = loadClientBundle<Client>(new URL('../client.js', import.meta.url), {
+  expectedId: '@miorin/dsh-whale-post',
+  react: React,
+  primitiveOverrides: {
+    SegmentedControl: ({ id, label, value, options, onChange }: { id: string; label: string; value: string; options: { value: string; label: string; title?: string }[]; onChange: (v: string) => void }) =>
+      React.createElement('div', { id, role: 'tablist', 'aria-label': label, 'data-value': value },
+        options.map(o => React.createElement('button', { key: o.value, id: `${id}-${o.value}`, type: 'button', role: 'tab', title: o.title, 'aria-selected': o.value === value, onClick: () => onChange(o.value) }, o.label))),
+    Tooltip: ({ label, openOnClick, disabled, children }: {
+      label?: string | (() => string); openOnClick?: boolean; disabled?: boolean; children: React.ReactElement<{ onClick?: (e: unknown) => void }>
+    }) => {
+      const [open, setOpen] = React.useState(false)
+      const anchor = openOnClick
+        ? React.cloneElement(children, {
+            onClick: (e: unknown) => {
+              children.props.onClick?.(e)
+              if (!disabled) setOpen(prev => !prev)
+            },
+          })
+        : children
+      const text = open && !disabled ? (typeof label === 'function' ? label() : label) : null
+      return React.createElement(React.Fragment, null,
+        anchor,
+        text ? React.createElement('span', { role: 'tooltip', 'data-stub-tooltip': '' }, text) : null,
+      )
+    },
   },
-}
-
-const plugin = registration.factory((id) => {
-  if (id === '@deepseek-ai/dsh-client-ui-primitives') return stubPrimitives
-  return require(id)
 })
+const plugin = loaded.plugin
 
 function makeMemoryStorage(throwOnSet = false): Storage {
-  const map = new Map<string, string>()
-  return {
-    get length() { return map.size },
-    clear() { map.clear() },
-    getItem(k: string) { return map.get(k) ?? null },
-    key(i: number) { return [...map.keys()][i] ?? null },
-    removeItem(k: string) { map.delete(k) },
-    setItem(k: string, v: string) {
-      if (throwOnSet) throw new Error('QuotaExceededError')
-      map.set(k, v)
-    },
-  }
+  const storage = createMemoryStorage()
+  if (throwOnSet) storage.setBlocked({ write: true })
+  return storage
 }
 
 function makeRow(id: string, overrides: Partial<ActivityItem> = {}, sourceId = 'approvals'): ActivityRow {
@@ -142,53 +104,29 @@ const NARROW_GEOM: PondGeometry = {
 
 test('registers locale (8 languages with key parity), settings, overlay, weak hub bridge, and disposes cleanly', () => {
   assert.deepEqual(plugin.inject, ['locale', 'slots', 'layout', 'sessions'])
-  const locales = Object.keys(plugin.LABELS)
-  assert.deepEqual(locales.sort(), ['de', 'en', 'es', 'fr', 'ja', 'pt', 'ru', 'zh'])
-  const enKeys = Object.keys(plugin.LABELS.en).sort()
-  for (const code of locales) {
-    assert.deepEqual(Object.keys(plugin.LABELS[code as keyof typeof plugin.LABELS]).sort(), enKeys, `locale ${code} matches en keys`)
-  }
+  assertEightLocaleParity(plugin.LABELS)
 
-  const effects: (() => void)[] = []
-  const registeredLocale = new Map<string, unknown>()
-  const registeredSlots = new Map<string, { name: string; order?: number }>()
   let hubScopeFn: ((scope: unknown) => void) | undefined
-
-  const ctx = {
-    effect(fn: () => (() => void) | void) {
-      const dispose = fn()
-      if (typeof dispose === 'function') effects.push(dispose)
-      return dispose
+  const ctx = createTestContext({
+    services: {
+      layout: { toggleSidebar() {} },
+      sessions: { list: createObservableSource({ byId: {} }) },
     },
-    locale: {
-      register(ns: string, labels: unknown) {
-        registeredLocale.set(ns, labels)
-        return () => { registeredLocale.delete(ns) }
-      },
-    },
-    slots: {
-      inject(_name: string, mount: () => () => void) { return mount() },
-      register(opts: { name: string; id?: string; key?: string; order?: number }) {
-        const k = `${opts.name}:${opts.id ?? opts.key}`
-        registeredSlots.set(k, opts)
-        return () => { registeredSlots.delete(k) }
-      },
-    },
-    layout: { toggleSidebar() {} },
-    inject(deps: string[], fn: (scope: unknown) => void) {
-      if (deps.includes('sidebarActivityHub')) hubScopeFn = fn
-    },
+  })
+  const origInject = ctx.inject
+  ctx.inject = (deps, fn) => {
+    if (Array.isArray(deps) && deps.includes('sidebarActivityHub')) hubScopeFn = fn
+    return origInject(deps, fn)
   }
 
   plugin.apply(ctx as never)
-  assert.ok(registeredLocale.has('dsh-whale-post'))
-  assert.ok(registeredSlots.has('plugins.bundle.config:@miorin/dsh-whale-post'))
-  assert.equal(registeredSlots.get('shell.overlay:dsh-whale-post')?.order, 95)
+  assert.ok(ctx.locale.hasNamespace('dsh-whale-post'))
+  assert.equal(ctx.slots.require('plugins.bundle.config').options.key, '@miorin/dsh-whale-post')
+  assert.equal(ctx.slots.require('shell.overlay').options.order, 95)
   assert.equal(typeof hubScopeFn, 'function')
 
-  for (const dispose of effects) dispose()
-  assert.equal(registeredLocale.size, 0)
-  assert.equal(registeredSlots.size, 0)
+  ctx.disposeSync()
+  ctx.assertClean()
 })
 
 test('hub bridge distinguishes compatible v1 hub, legacy/incompatible hub, and detach', () => {
@@ -367,20 +305,26 @@ test('layout respects pointer guard, inward facing, narrow cap, and resize clamp
   assert.ok(clamped.y >= NARROW_GEOM.safeTop && clamped.y <= NARROW_GEOM.safeBottom)
 
   // Regression: display:contents slot wrappers (0x0 rect) fall through to child box & avoid centered composer obstacle
-  const dom = new JSDOM('<!doctype html><html><body><div data-slot="main"><div id="main-inner"></div></div><div data-slot="conversation.composer"><div id="comp-inner"></div></div></body></html>')
-  Object.defineProperty(dom.window, 'innerWidth', { value: 1440 })
-  Object.defineProperty(dom.window, 'innerHeight', { value: 900 })
-  const zero = () => ({ left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 })
-  dom.window.document.querySelector('[data-slot="main"]')!.getBoundingClientRect = zero as never
-  dom.window.document.getElementById('main-inner')!.getBoundingClientRect = () => ({ left: 280, top: 0, right: 1440, bottom: 900, width: 1160, height: 900 }) as never
-  dom.window.document.querySelector('[data-slot="conversation.composer"]')!.getBoundingClientRect = zero as never
-  dom.window.document.getElementById('comp-inner')!.getBoundingClientRect = () => ({ left: 480, top: 420, right: 1240, bottom: 560, width: 760, height: 140 }) as never
-  const measured = plugin.measurePondGeometry(dom.window.document)
-  assert.ok(measured.safeLeft >= 280 + 14 + plugin.WHALE_HALF_W, `safeLeft stays inside main column (got ${measured.safeLeft})`)
-  assert.ok(measured.obstacle && measured.obstacle.top <= 400 && measured.obstacle.bottom >= 580)
-  const avoidSlot = plugin.allocateWhaleSlot({ key: 'obs:1', zone: 'free', geom: measured, occupied: [], pointer: null })
-  assert.ok(avoidSlot.x >= measured.safeLeft)
-  dom.window.close()
+  const dom = installDomEnvironment({
+    fromUrl: import.meta.url,
+    html: '<div data-slot="main"><div id="main-inner"></div></div><div data-slot="conversation.composer"><div id="comp-inner"></div></div>',
+  })
+  try {
+    Object.defineProperty(dom.window, 'innerWidth', { value: 1440 })
+    Object.defineProperty(dom.window, 'innerHeight', { value: 900 })
+    const zero = () => ({ left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 })
+    dom.window.document.querySelector('[data-slot="main"]')!.getBoundingClientRect = zero as never
+    dom.window.document.getElementById('main-inner')!.getBoundingClientRect = () => ({ left: 280, top: 0, right: 1440, bottom: 900, width: 1160, height: 900 }) as never
+    dom.window.document.querySelector('[data-slot="conversation.composer"]')!.getBoundingClientRect = zero as never
+    dom.window.document.getElementById('comp-inner')!.getBoundingClientRect = () => ({ left: 480, top: 420, right: 1240, bottom: 560, width: 760, height: 140 }) as never
+    const measured = plugin.measurePondGeometry(dom.window.document)
+    assert.ok(measured.safeLeft >= 280 + 14 + plugin.WHALE_HALF_W, `safeLeft stays inside main column (got ${measured.safeLeft})`)
+    assert.ok(measured.obstacle && measured.obstacle.top <= 400 && measured.obstacle.bottom >= 580)
+    const avoidSlot = plugin.allocateWhaleSlot({ key: 'obs:1', zone: 'free', geom: measured, occupied: [], pointer: null })
+    assert.ok(avoidSlot.x >= measured.safeLeft)
+  } finally {
+    dom.restore()
+  }
 })
 
 test('lifecycle filters non-attention/navigation rows, enforces FIFO cap, click guard, dismiss/recall, and Inbox Zero', async () => {
@@ -559,23 +503,16 @@ test('sound engine unlocks lazily, throttles emerge, respects mute/hidden, and d
 
 function mountPond(test: TestContext, initialRows: ActivityRow[] = [], initialStorage?: Record<string, string>) {
   test.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 })
-  const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { url: 'http://localhost/', pretendToBeVisual: true })
+  const dom = installDomEnvironment({
+    fromUrl: import.meta.url,
+    html: '<div id="root"></div>',
+    initialStorage,
+  })
   const notes: number[] = []
   let audioContexts = 0
   Object.defineProperty(dom.window, 'AudioContext', {
     value: function () { audioContexts += 1; return audioContext(hz => notes.push(hz)) },
   })
-  const prevWin = globalThis.window
-  const prevDoc = globalThis.document
-  const prevStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
-  const prevAct = (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT
-  ;(globalThis as Record<string, unknown>).window = dom.window
-  ;(globalThis as Record<string, unknown>).document = dom.window.document
-  if (initialStorage) {
-    for (const [k, v] of Object.entries(initialStorage)) dom.window.localStorage.setItem(k, v)
-    Object.defineProperty(globalThis, 'localStorage', { value: dom.window.localStorage, configurable: true, writable: true })
-  }
-  ;(globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
 
   let feed = makeFeed(initialRows)
   const feedListeners = new Set<() => void>()
@@ -600,84 +537,54 @@ function mountPond(test: TestContext, initialRows: ActivityRow[] = [], initialSt
     },
   }
 
-  let overlayRender: ((props: Record<string, unknown>) => React.ReactNode) | undefined
-  let settingsRender: ((props: Record<string, unknown>) => React.ReactNode) | undefined
-  let hubScopeFn: ((scope: unknown) => void) | undefined
-  const effects: (() => void)[] = []
-  const sessionListeners = new Set<() => void>()
   const sessionState = (id: string) => ({ byId: { [id]: { id, retainedBy: { mainView: 1 } } } })
-  let sessions = sessionState('sess-1')
-  const list = {
-    getSnapshot: () => sessions,
-    subscribe(listener: () => void) {
-      sessionListeners.add(listener)
-      return () => { sessionListeners.delete(listener) }
+  const list = createObservableSource(sessionState('sess-1'))
+  const select = (id: string) => { list.set(sessionState(id)) }
+  const ctx = createTestContext({
+    activeLocale: 'en',
+    services: {
+      layout: { toggleSidebar() {} },
+      sessions: { list },
     },
-  }
-  const select = (id: string) => {
-    sessions = sessionState(id)
-    for (const fn of [...sessionListeners]) fn()
-  }
-
-  plugin.apply({
-    effect(fn: () => (() => void) | void) { const d = fn(); if (typeof d === 'function') effects.push(d); return d },
-    sessions: { list },
-    locale: { register: () => () => {} },
-    slots: {
-      inject: (_n: string, m: () => () => void) => m(),
-      register(opts: { name: string }, comp: (props: Record<string, unknown>) => React.ReactNode) {
-        if (opts.name === 'shell.overlay') overlayRender = comp
-        if (opts.name === 'plugins.bundle.config') settingsRender = comp
-        return () => {}
-      },
-    },
-    layout: { toggleSidebar() {} },
-    inject(deps: string[], fn: (scope: unknown) => void) { if (deps.includes('sidebarActivityHub')) hubScopeFn = fn },
-  } as never)
-
-  assert.ok(overlayRender && settingsRender && hubScopeFn)
-  const t = (k: keyof typeof plugin.LABELS.en) => plugin.LABELS.en[k]
-  const container = dom.window.document.getElementById('root')!
-  const root = createRoot(container)
-  let commits = 0
-  let detachHub: (() => void) | undefined
-  const connect = () => act(async () => {
-    hubScopeFn!({
-      get: () => hub,
-      effect(fn: () => () => void) { detachHub = fn() },
-    })
   })
 
+  plugin.apply(ctx as never)
+
+  const overlayRender = ctx.slots.require('shell.overlay').component
+  const settingsRender = ctx.slots.require('plugins.bundle.config').component
+  const t = (k: keyof typeof plugin.LABELS.en) => plugin.LABELS.en[k]
+  const roots = loaded.createRootManager()
+  const mounted = roots.mount(null)
+  let commits = 0
+  const connect = () => act(async () => {
+    ctx.setService('sidebarActivityHub', hub)
+  })
+  const disconnect = () => {
+    ctx.removeService('sidebarActivityHub')
+  }
+
   const render = (activePanelId: string | null, view: 'summary' | 'page' = 'page') => act(async () => {
-    root.render(React.createElement(React.Fragment, null,
-      React.createElement(React.Profiler, { id: 'pond', onRender: () => { commits++ } }, overlayRender!({
+    mounted.root.render(React.createElement(React.Fragment, null,
+      React.createElement(React.Profiler, { id: 'pond', onRender: () => { commits++ } }, overlayRender({
         t,
         usePanelInfo: (sel: (s: { activePanelId: string | null }) => unknown) => sel({ activePanelId }),
       })),
-      settingsRender!({ view, t }),
+      settingsRender({ view, t }),
     ))
   })
 
   test.after(async () => {
-    await act(async () => { root.unmount() })
-    detachHub?.()
-    for (const d of effects) d()
-    ;(globalThis as Record<string, unknown>).window = prevWin
-    ;(globalThis as Record<string, unknown>).document = prevDoc
-    if (initialStorage) {
-      if (prevStorage) Object.defineProperty(globalThis, 'localStorage', prevStorage)
-      else delete (globalThis as Record<string, unknown>).localStorage
-    }
-    ;(globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = prevAct
-    dom.window.close()
+    await roots.unmountAllAsync()
+    ctx.disposeSync()
+    ctx.assertClean([list])
+    dom.restore()
     assert.equal(feedListeners.size, 0)
-    assert.equal(sessionListeners.size, 0)
     assert.equal(suppressedCount, 0)
   })
   return {
-    container, render, connect, publish, select, notes, activations, feedListeners,
+    container: mounted.container, render, connect, publish, select, notes, activations, feedListeners,
     audioContexts: () => audioContexts,
-    commits: () => commits, suppressed: () => suppressedCount, disconnect: () => detachHub?.(),
+    commits: () => commits, suppressed: () => suppressedCount, disconnect,
     tick: (ms: number) => act(async () => { test.mock.timers.tick(ms) }),
   }
 }
@@ -807,13 +714,13 @@ test('PondOverlay and WhaleSettings render in React, suppress auto-expand, forwa
   const row = makeRow('42', { title: 'Run tests', subtitle: 'Auth refactor' })
   const { container, render, connect, disconnect, tick, activations, suppressed, feedListeners } = mountPond(test, [row])
   await render(null, 'summary')
-  assert.equal(container.querySelector('[data-knobs-scope]'), null)
+  assert.ok(!container.querySelector('[data-knobs-scope]'))
   await render(null)
   assert.ok(container.querySelector('[data-dsh-whale-hub-notice="missing"]'))
-  assert.equal(container.querySelector('[data-dsh-whale-post]'), null)
+  assert.ok(!container.querySelector('[data-dsh-whale-post]'))
 
   await connect()
-  assert.equal(container.querySelector('[data-dsh-whale-hub-notice]'), null)
+  assert.ok(!container.querySelector('[data-dsh-whale-hub-notice]'))
   assert.equal(suppressed(), 1)
   const whaleBtn = container.querySelector<HTMLButtonElement>('.dwp-btn')!
   assert.ok(whaleBtn)
@@ -828,7 +735,7 @@ test('PondOverlay and WhaleSettings render in React, suppress auto-expand, forwa
   assert.equal(expected, row.item)
 
   await render('plugins')
-  assert.equal(container.querySelector('[data-dsh-whale-post]'), null)
+  assert.ok(!container.querySelector('[data-dsh-whale-post]'))
   assert.equal(suppressed(), 0)
   await act(async () => { disconnect() })
   assert.equal(feedListeners.size, 0)
@@ -876,7 +783,7 @@ test('off-conversation feed batches, sound, timers and resize stay live without 
   assert.equal(commits(), away, 'feedback, dive, ripple cleanup and refill stay off React')
   assert.deepEqual(notes, [480, 620, 587, 880], 'emerge, tap and Inbox Zero')
   await render(null)
-  assert.equal(container.querySelector('[data-dsh-whale-post]'), null)
+  assert.ok(!container.querySelector('[data-dsh-whale-post]'))
   const idle = commits()
   await act(async () => { publish(makeRow('info', { urgency: 'info' })) })
   assert.equal(commits(), idle, 'an empty visible pond ignores unrelated rows')
@@ -1044,165 +951,169 @@ test('spawning distributes sequential padded keys across both margins, avoids re
 })
 
 test('wide bottom composer leaves open side wings, observable boxes skip display:contents, and rightbar overhang trims safeRight', () => {
-  const dom = new JSDOM(
-    '<!doctype html><html><body>'
-    + '<div id="main-panel"><div data-slot="main"><div id="main-inner"></div></div></div>'
-    + '<div id="rightbar-col"><div data-slot="rightbar"><div id="rb-inner"></div></div></div>'
-    + '<div data-composer-seat=""><div data-slot="conversation.composer"><div id="wrap1"><div id="wrap2"><div id="wrap3"><div id="comp-card"></div></div></div></div></div></div>'
-    + '</body></html>',
-  )
-  Object.defineProperty(dom.window, 'innerWidth', { value: 1440 })
-  Object.defineProperty(dom.window, 'innerHeight', { value: 900 })
-  const zero = () => ({ left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 })
-  for (const sel of ['[data-slot="main"]', '[data-slot="rightbar"]', '[data-slot="conversation.composer"]', '#wrap1', '#wrap2', '#wrap3']) {
-    dom.window.document.querySelector(sel)!.getBoundingClientRect = zero as never
+  const dom = installDomEnvironment({
+    fromUrl: import.meta.url,
+    html: '<div id="main-panel"><div data-slot="main"><div id="main-inner"></div></div></div>'
+      + '<div id="rightbar-col"><div data-slot="rightbar"><div id="rb-inner"></div></div></div>'
+      + '<div data-composer-seat=""><div data-slot="conversation.composer"><div id="wrap1"><div id="wrap2"><div id="wrap3"><div id="comp-card"></div></div></div></div></div></div>',
+  })
+  try {
+    Object.defineProperty(dom.window, 'innerWidth', { value: 1440 })
+    Object.defineProperty(dom.window, 'innerHeight', { value: 900 })
+    const zero = () => ({ left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 })
+    for (const sel of ['[data-slot="main"]', '[data-slot="rightbar"]', '[data-slot="conversation.composer"]', '#wrap1', '#wrap2', '#wrap3']) {
+      dom.window.document.querySelector(sel)!.getBoundingClientRect = zero as never
+    }
+    dom.window.document.getElementById('main-panel')!.getBoundingClientRect = () => ({ left: 280, top: 0, right: 1440, bottom: 900, width: 1160, height: 900 }) as never
+    dom.window.document.getElementById('main-inner')!.getBoundingClientRect = () => ({ left: 280, top: 0, right: 1440, bottom: 900, width: 1160, height: 900 }) as never
+    dom.window.document.getElementById('rightbar-col')!.getBoundingClientRect = zero as never
+    dom.window.document.getElementById('rb-inner')!.getBoundingClientRect = zero as never
+    dom.window.document.getElementById('comp-card')!.getBoundingClientRect = () => ({ left: 480, top: 750, right: 1240, bottom: 886, width: 760, height: 136 }) as never
+
+    const wide = plugin.measurePondGeometry(dom.window.document)
+    assert.ok(wide.safeBottom > 750, 'wide bottom composer leaves open side wings down to bottom edge')
+    assert.ok(wide.obstacle && wide.obstacle.left <= 460 && wide.obstacle.right >= 1260 && wide.obstacle.top <= 730)
+    // Empty bottom-right wing beside the composer is allowed; directly over the composer is disallowed.
+    assert.equal(plugin.isAllowedRestPoint({ x: 1350, y: 810 }, wide), true)
+    assert.equal(plugin.isAllowedRestPoint({ x: 860, y: 810 }, wide), false)
+
+    // collectObservableLayoutBoxes watches real layout boxes rather than 0x0 display:contents wrappers
+    const boxes = plugin.collectObservableLayoutBoxes(dom.window.document)
+    assert.ok(boxes.includes(dom.window.document.getElementById('main-panel')!))
+    assert.ok(boxes.includes(dom.window.document.getElementById('comp-card')!))
+    assert.ok(!boxes.includes(dom.window.document.querySelector('[data-slot="conversation.composer"]')!))
+
+    // Overhanging rightbar trims safeRight even when main stretches across full width
+    dom.window.document.getElementById('rb-inner')!.getBoundingClientRect = () => ({ left: 1020, top: 0, right: 1440, bottom: 900, width: 420, height: 900 }) as never
+    const withRb = plugin.measurePondGeometry(dom.window.document)
+    assert.ok(withRb.safeRight <= 1020 - 14 - plugin.WHALE_HALF_W)
+
+    // Closed rightbar drawer (`aria-hidden="true"`) leaves the right margin open
+    dom.window.document.getElementById('rb-inner')!.setAttribute('aria-hidden', 'true')
+    const closedRb = plugin.measurePondGeometry(dom.window.document)
+    assert.ok(closedRb.safeRight >= 1440 - 14 - plugin.WHALE_HALF_W - 2)
+  } finally {
+    dom.restore()
   }
-  dom.window.document.getElementById('main-panel')!.getBoundingClientRect = () => ({ left: 280, top: 0, right: 1440, bottom: 900, width: 1160, height: 900 }) as never
-  dom.window.document.getElementById('main-inner')!.getBoundingClientRect = () => ({ left: 280, top: 0, right: 1440, bottom: 900, width: 1160, height: 900 }) as never
-  dom.window.document.getElementById('rightbar-col')!.getBoundingClientRect = zero as never
-  dom.window.document.getElementById('rb-inner')!.getBoundingClientRect = zero as never
-  dom.window.document.getElementById('comp-card')!.getBoundingClientRect = () => ({ left: 480, top: 750, right: 1240, bottom: 886, width: 760, height: 136 }) as never
-
-  const wide = plugin.measurePondGeometry(dom.window.document)
-  assert.ok(wide.safeBottom > 750, 'wide bottom composer leaves open side wings down to bottom edge')
-  assert.ok(wide.obstacle && wide.obstacle.left <= 460 && wide.obstacle.right >= 1260 && wide.obstacle.top <= 730)
-  // Empty bottom-right wing beside the composer is allowed; directly over the composer is disallowed.
-  assert.equal(plugin.isAllowedRestPoint({ x: 1350, y: 810 }, wide), true)
-  assert.equal(plugin.isAllowedRestPoint({ x: 860, y: 810 }, wide), false)
-
-  // collectObservableLayoutBoxes watches real layout boxes rather than 0x0 display:contents wrappers
-  const boxes = plugin.collectObservableLayoutBoxes(dom.window.document)
-  assert.ok(boxes.includes(dom.window.document.getElementById('main-panel')!))
-  assert.ok(boxes.includes(dom.window.document.getElementById('comp-card')!))
-  assert.ok(!boxes.includes(dom.window.document.querySelector('[data-slot="conversation.composer"]')!))
-
-  // Overhanging rightbar trims safeRight even when main stretches across full width
-  dom.window.document.getElementById('rb-inner')!.getBoundingClientRect = () => ({ left: 1020, top: 0, right: 1440, bottom: 900, width: 420, height: 900 }) as never
-  const withRb = plugin.measurePondGeometry(dom.window.document)
-  assert.ok(withRb.safeRight <= 1020 - 14 - plugin.WHALE_HALF_W)
-
-  // Closed rightbar drawer (`aria-hidden="true"`) leaves the right margin open
-  dom.window.document.getElementById('rb-inner')!.setAttribute('aria-hidden', 'true')
-  const closedRb = plugin.measurePondGeometry(dom.window.document)
-  assert.ok(closedRb.safeRight >= 1440 - 14 - plugin.WHALE_HALF_W - 2)
-  dom.window.close()
 })
 
 test('active full-width composer wrappers unwrap to centered card/dock/takeover and keep bottom side wings open', () => {
-  const dom = new JSDOM(
-    '<!doctype html><html><body>'
-    + '<div data-conversation-content="" data-conversation-variant="embedded">'
-    +   '<div data-composer-seat=""><div data-slot="conversation.composer"><div id="emb-card" data-composer-card=""></div></div></div>'
-    + '</div>'
-    + '<div id="main-panel"><div data-slot="main"><div id="main-inner">'
-    +   '<div data-conversation-content="" data-conversation-variant="main" data-content-phase="active">'
-    +     '<div id="chat-flow" data-chat-flow=""></div>'
-    +     '<div id="seat" data-composer-seat="">'
-    +       '<div data-slot="conversation.composer">'
-    +         '<div id="fallback" data-chain-overlay-fallback="conversation.composer">'
-    +           '<div id="composer-stack">'
-    +             '<div data-slot="conversation.input.dock"><div id="todo-card"></div></div>'
-    +             '<div data-slot="conversation.composer.bar">'
-    +               '<div id="inputbar-root">'
-    +                 '<div id="composer-card" data-composer-card=""><div id="card-inner"></div></div>'
-    +                 '<div id="composer-dock" data-composer-dock=""></div>'
-    +               '</div>'
-    +             '</div>'
-    +           '</div>'
-    +         '</div>'
-    +         '<div id="takeover-root" style="display: none;"><div id="takeover-card" style="background-color: rgb(255, 255, 255);"></div></div>'
-    +       '</div>'
-    +     '</div>'
-    +   '</div>'
-    + '</div></div></div>'
-    + '</body></html>',
-  )
-  Object.defineProperty(dom.window, 'innerWidth', { value: 1440, configurable: true })
-  Object.defineProperty(dom.window, 'innerHeight', { value: 813, configurable: true })
-  const zero = () => ({ left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 })
-  const box = (left: number, top: number, right: number, bottom: number) => () => ({ left, top, right, bottom, width: right - left, height: bottom - top })
+  const dom = installDomEnvironment({
+    fromUrl: import.meta.url,
+    html: '<div data-conversation-content="" data-conversation-variant="embedded">'
+      +   '<div data-composer-seat=""><div data-slot="conversation.composer"><div id="emb-card" data-composer-card=""></div></div></div>'
+      + '</div>'
+      + '<div id="main-panel"><div data-slot="main"><div id="main-inner">'
+      +   '<div data-conversation-content="" data-conversation-variant="main" data-content-phase="active">'
+      +     '<div id="chat-flow" data-chat-flow=""></div>'
+      +     '<div id="seat" data-composer-seat="">'
+      +       '<div data-slot="conversation.composer">'
+      +         '<div id="fallback" data-chain-overlay-fallback="conversation.composer">'
+      +           '<div id="composer-stack">'
+      +             '<div data-slot="conversation.input.dock"><div id="todo-card"></div></div>'
+      +             '<div data-slot="conversation.composer.bar">'
+      +               '<div id="inputbar-root">'
+      +                 '<div id="composer-card" data-composer-card=""><div id="card-inner"></div></div>'
+      +                 '<div id="composer-dock" data-composer-dock=""></div>'
+      +               '</div>'
+      +             '</div>'
+      +           '</div>'
+      +         '</div>'
+      +         '<div id="takeover-root" style="display: none;"><div id="takeover-card" style="background-color: rgb(255, 255, 255);"></div></div>'
+      +       '</div>'
+      +     '</div>'
+      +   '</div>'
+      + '</div></div></div>',
+  })
+  try {
+    Object.defineProperty(dom.window, 'innerWidth', { value: 1440, configurable: true })
+    Object.defineProperty(dom.window, 'innerHeight', { value: 813, configurable: true })
+    const zero = () => ({ left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 })
+    const box = (left: number, top: number, right: number, bottom: number) => () => ({ left, top, right, bottom, width: right - left, height: bottom - top })
 
-  for (const sel of [
-    '[data-slot="main"]', '[data-slot="conversation.composer"]', '[data-chain-overlay-fallback]',
-    '[data-slot="conversation.input.dock"]', '[data-slot="conversation.composer.bar"]',
-  ]) {
-    for (const el of dom.window.document.querySelectorAll(sel)) el.getBoundingClientRect = zero as never
+    for (const sel of [
+      '[data-slot="main"]', '[data-slot="conversation.composer"]', '[data-chain-overlay-fallback]',
+      '[data-slot="conversation.input.dock"]', '[data-slot="conversation.composer.bar"]',
+    ]) {
+      for (const el of dom.window.document.querySelectorAll(sel)) el.getBoundingClientRect = zero as never
+    }
+    dom.window.document.getElementById('emb-card')!.getBoundingClientRect = box(0, 680, 1440, 813) as never
+    dom.window.document.getElementById('main-panel')!.getBoundingClientRect = box(280, 0, 1440, 813) as never
+    dom.window.document.getElementById('main-inner')!.getBoundingClientRect = box(280, 0, 1440, 813) as never
+    dom.window.document.getElementById('chat-flow')!.getBoundingClientRect = box(485, 92, 1228, 300) as never
+    // Active-phase `.composerStack` and `InputBar .root` span the full main scrollBody width (1153px)
+    dom.window.document.getElementById('seat')!.getBoundingClientRect = box(280, 683, 1433, 813) as never
+    dom.window.document.getElementById('composer-stack')!.getBoundingClientRect = box(280, 683, 1433, 813) as never
+    dom.window.document.getElementById('inputbar-root')!.getBoundingClientRect = box(280, 683, 1433, 813) as never
+    dom.window.document.getElementById('todo-card')!.getBoundingClientRect = zero as never
+    dom.window.document.getElementById('composer-card')!.getBoundingClientRect = box(469, 683, 1244, 783) as never
+    // Narrow inner child inside card must never shrink the measured card box
+    dom.window.document.getElementById('card-inner')!.getBoundingClientRect = box(520, 690, 900, 740) as never
+    dom.window.document.getElementById('composer-dock')!.getBoundingClientRect = box(696, 783, 1017, 809) as never
+
+    const active = plugin.measurePondGeometry(dom.window.document)
+    assert.equal(active.safeBottom, 813 - 14 - plugin.WHALE_HALF_H, 'unwrapping full-width stack keeps bottom wings open')
+    assert.deepEqual(active.obstacle, { left: 449, top: 663, right: 1264, bottom: 813 })
+    // Bottom-left & bottom-right wings beside the input box are allowed in margin, free, and dock
+    assert.equal(plugin.isAllowedRestPoint({ x: 365, y: 745 }, active, [], 'margin'), true)
+    assert.equal(plugin.isAllowedRestPoint({ x: 1355, y: 745 }, active, [], 'margin'), true)
+    assert.equal(plugin.isAllowedRestPoint({ x: 1355, y: 745 }, active, [], 'free'), true)
+    assert.equal(plugin.isAllowedRestPoint({ x: 1355, y: 745 }, active, [], 'dock'), true)
+    // Directly over the composer card or context-meter dock remains disallowed
+    assert.equal(plugin.isAllowedRestPoint({ x: 856, y: 745 }, active, [], 'free'), false)
+    assert.equal(plugin.isAllowedRestPoint({ x: 856, y: 795 }, active, [], 'free'), false)
+
+    // collectObservableLayoutBoxes watches the real card & dock inside the main conversation
+    const boxes = plugin.collectObservableLayoutBoxes(dom.window.document)
+    assert.ok(boxes.includes(dom.window.document.getElementById('composer-card')!))
+    assert.ok(boxes.includes(dom.window.document.getElementById('composer-dock')!))
+    assert.ok(!boxes.includes(dom.window.document.getElementById('emb-card')!))
+
+    // Docked panel (e.g. TodoPanel/QueueDock) above the input card lifts obstacle.top while preserving side wings
+    dom.window.document.getElementById('todo-card')!.style.backgroundColor = 'rgb(255, 255, 255)'
+    dom.window.document.getElementById('todo-card')!.getBoundingClientRect = box(485, 620, 1228, 677) as never
+    dom.window.document.getElementById('composer-stack')!.getBoundingClientRect = box(280, 620, 1433, 813) as never
+    const withDock = plugin.measurePondGeometry(dom.window.document)
+    assert.equal(withDock.safeBottom, 813 - 14 - plugin.WHALE_HALF_H)
+    assert.equal(withDock.obstacle?.top, 600)
+    assert.equal(plugin.isAllowedRestPoint({ x: 1355, y: 745 }, withDock, [], 'margin'), true)
+    assert.equal(plugin.isAllowedRestPoint({ x: 856, y: 640 }, withDock, [], 'free'), false)
+
+    // Takeover overlay (Approval/Question panel): hidden fallback is skipped and full-width wrapper unwraps to centered card
+    dom.window.document.getElementById('fallback')!.style.display = 'none'
+    const takeoverRoot = dom.window.document.getElementById('takeover-root')!
+    takeoverRoot.style.display = 'flex'
+    takeoverRoot.getBoundingClientRect = box(280, 560, 1433, 813) as never
+    dom.window.document.getElementById('takeover-card')!.getBoundingClientRect = box(485, 568, 1228, 801) as never
+    const takeover = plugin.measurePondGeometry(dom.window.document)
+    assert.equal(takeover.safeBottom, 813 - 14 - plugin.WHALE_HALF_H)
+    assert.deepEqual(takeover.obstacle, { left: 465, top: 548, right: 1248, bottom: 813 })
+    assert.equal(plugin.isAllowedRestPoint({ x: 1355, y: 745 }, takeover, [], 'margin'), true)
+    assert.equal(plugin.isAllowedRestPoint({ x: 856, y: 700 }, takeover, [], 'free'), false)
+
+    // Opaque full-width banner (even with a 0 blue channel like rgb(255, 255, 0)) is treated as painted and NOT unwrapped
+    takeoverRoot.style.backgroundColor = 'rgb(255, 255, 0)'
+    const paintedFull = plugin.measurePondGeometry(dom.window.document)
+    assert.equal(paintedFull.safeBottom, 560 - 20 - plugin.WHALE_HALF_H)
+    assert.equal(paintedFull.obstacle, undefined)
+    takeoverRoot.style.backgroundColor = 'rgba(0, 0, 0, 0)'
+
+    // Narrow main column where side wings truly cannot fit a whale retreats safeBottom above the composer
+    dom.window.document.getElementById('fallback')!.style.display = 'contents'
+    takeoverRoot.style.display = 'none'
+    dom.window.document.getElementById('todo-card')!.getBoundingClientRect = zero as never
+    Object.defineProperty(dom.window, 'innerWidth', { value: 960, configurable: true })
+    dom.window.document.getElementById('main-panel')!.getBoundingClientRect = box(200, 0, 960, 813) as never
+    dom.window.document.getElementById('main-inner')!.getBoundingClientRect = box(200, 0, 960, 813) as never
+    dom.window.document.getElementById('composer-stack')!.getBoundingClientRect = box(200, 683, 952, 813) as never
+    dom.window.document.getElementById('inputbar-root')!.getBoundingClientRect = box(200, 683, 952, 813) as never
+    dom.window.document.getElementById('composer-card')!.getBoundingClientRect = box(216, 683, 936, 783) as never
+    const narrowMain = plugin.measurePondGeometry(dom.window.document)
+    assert.equal(narrowMain.safeBottom, 683 - 20 - plugin.WHALE_HALF_H)
+    assert.equal(narrowMain.obstacle, undefined)
+  } finally {
+    dom.restore()
   }
-  dom.window.document.getElementById('emb-card')!.getBoundingClientRect = box(0, 680, 1440, 813) as never
-  dom.window.document.getElementById('main-panel')!.getBoundingClientRect = box(280, 0, 1440, 813) as never
-  dom.window.document.getElementById('main-inner')!.getBoundingClientRect = box(280, 0, 1440, 813) as never
-  dom.window.document.getElementById('chat-flow')!.getBoundingClientRect = box(485, 92, 1228, 300) as never
-  // Active-phase `.composerStack` and `InputBar .root` span the full main scrollBody width (1153px)
-  dom.window.document.getElementById('seat')!.getBoundingClientRect = box(280, 683, 1433, 813) as never
-  dom.window.document.getElementById('composer-stack')!.getBoundingClientRect = box(280, 683, 1433, 813) as never
-  dom.window.document.getElementById('inputbar-root')!.getBoundingClientRect = box(280, 683, 1433, 813) as never
-  dom.window.document.getElementById('todo-card')!.getBoundingClientRect = zero as never
-  dom.window.document.getElementById('composer-card')!.getBoundingClientRect = box(469, 683, 1244, 783) as never
-  // Narrow inner child inside card must never shrink the measured card box
-  dom.window.document.getElementById('card-inner')!.getBoundingClientRect = box(520, 690, 900, 740) as never
-  dom.window.document.getElementById('composer-dock')!.getBoundingClientRect = box(696, 783, 1017, 809) as never
-
-  const active = plugin.measurePondGeometry(dom.window.document)
-  assert.equal(active.safeBottom, 813 - 14 - plugin.WHALE_HALF_H, 'unwrapping full-width stack keeps bottom wings open')
-  assert.deepEqual(active.obstacle, { left: 449, top: 663, right: 1264, bottom: 813 })
-  // Bottom-left & bottom-right wings beside the input box are allowed in margin, free, and dock
-  assert.equal(plugin.isAllowedRestPoint({ x: 365, y: 745 }, active, [], 'margin'), true)
-  assert.equal(plugin.isAllowedRestPoint({ x: 1355, y: 745 }, active, [], 'margin'), true)
-  assert.equal(plugin.isAllowedRestPoint({ x: 1355, y: 745 }, active, [], 'free'), true)
-  assert.equal(plugin.isAllowedRestPoint({ x: 1355, y: 745 }, active, [], 'dock'), true)
-  // Directly over the composer card or context-meter dock remains disallowed
-  assert.equal(plugin.isAllowedRestPoint({ x: 856, y: 745 }, active, [], 'free'), false)
-  assert.equal(plugin.isAllowedRestPoint({ x: 856, y: 795 }, active, [], 'free'), false)
-
-  // collectObservableLayoutBoxes watches the real card & dock inside the main conversation
-  const boxes = plugin.collectObservableLayoutBoxes(dom.window.document)
-  assert.ok(boxes.includes(dom.window.document.getElementById('composer-card')!))
-  assert.ok(boxes.includes(dom.window.document.getElementById('composer-dock')!))
-  assert.ok(!boxes.includes(dom.window.document.getElementById('emb-card')!))
-
-  // Docked panel (e.g. TodoPanel/QueueDock) above the input card lifts obstacle.top while preserving side wings
-  dom.window.document.getElementById('todo-card')!.style.backgroundColor = 'rgb(255, 255, 255)'
-  dom.window.document.getElementById('todo-card')!.getBoundingClientRect = box(485, 620, 1228, 677) as never
-  dom.window.document.getElementById('composer-stack')!.getBoundingClientRect = box(280, 620, 1433, 813) as never
-  const withDock = plugin.measurePondGeometry(dom.window.document)
-  assert.equal(withDock.safeBottom, 813 - 14 - plugin.WHALE_HALF_H)
-  assert.equal(withDock.obstacle?.top, 600)
-  assert.equal(plugin.isAllowedRestPoint({ x: 1355, y: 745 }, withDock, [], 'margin'), true)
-  assert.equal(plugin.isAllowedRestPoint({ x: 856, y: 640 }, withDock, [], 'free'), false)
-
-  // Takeover overlay (Approval/Question panel): hidden fallback is skipped and full-width wrapper unwraps to centered card
-  dom.window.document.getElementById('fallback')!.style.display = 'none'
-  const takeoverRoot = dom.window.document.getElementById('takeover-root')!
-  takeoverRoot.style.display = 'flex'
-  takeoverRoot.getBoundingClientRect = box(280, 560, 1433, 813) as never
-  dom.window.document.getElementById('takeover-card')!.getBoundingClientRect = box(485, 568, 1228, 801) as never
-  const takeover = plugin.measurePondGeometry(dom.window.document)
-  assert.equal(takeover.safeBottom, 813 - 14 - plugin.WHALE_HALF_H)
-  assert.deepEqual(takeover.obstacle, { left: 465, top: 548, right: 1248, bottom: 813 })
-  assert.equal(plugin.isAllowedRestPoint({ x: 1355, y: 745 }, takeover, [], 'margin'), true)
-  assert.equal(plugin.isAllowedRestPoint({ x: 856, y: 700 }, takeover, [], 'free'), false)
-
-  // Opaque full-width banner (even with a 0 blue channel like rgb(255, 255, 0)) is treated as painted and NOT unwrapped
-  takeoverRoot.style.backgroundColor = 'rgb(255, 255, 0)'
-  const paintedFull = plugin.measurePondGeometry(dom.window.document)
-  assert.equal(paintedFull.safeBottom, 560 - 20 - plugin.WHALE_HALF_H)
-  assert.equal(paintedFull.obstacle, undefined)
-  takeoverRoot.style.backgroundColor = 'rgba(0, 0, 0, 0)'
-
-  // Narrow main column where side wings truly cannot fit a whale retreats safeBottom above the composer
-  dom.window.document.getElementById('fallback')!.style.display = 'contents'
-  takeoverRoot.style.display = 'none'
-  dom.window.document.getElementById('todo-card')!.getBoundingClientRect = zero as never
-  Object.defineProperty(dom.window, 'innerWidth', { value: 960, configurable: true })
-  dom.window.document.getElementById('main-panel')!.getBoundingClientRect = box(200, 0, 960, 813) as never
-  dom.window.document.getElementById('main-inner')!.getBoundingClientRect = box(200, 0, 960, 813) as never
-  dom.window.document.getElementById('composer-stack')!.getBoundingClientRect = box(200, 683, 952, 813) as never
-  dom.window.document.getElementById('inputbar-root')!.getBoundingClientRect = box(200, 683, 952, 813) as never
-  dom.window.document.getElementById('composer-card')!.getBoundingClientRect = box(216, 683, 936, 783) as never
-  const narrowMain = plugin.measurePondGeometry(dom.window.document)
-  assert.equal(narrowMain.safeBottom, 683 - 20 - plugin.WHALE_HALF_H)
-  assert.equal(narrowMain.obstacle, undefined)
-  dom.window.close()
 })
 
 test('drag spans full viewport and releasing in a disallowed zone swims back organically into safe water', () => {
@@ -1532,9 +1443,9 @@ test('casual visitor works in React UI (even without Activity Hub): one-shot sum
   assert.equal(summonBtn.getAttribute('aria-pressed'), 'true')
   assert.equal(container.querySelector('[data-stub-tooltip]')?.textContent, plugin.LABELS.en.casualVisitSummonQueued)
   assert.equal(plugin.LABELS.zh.casualVisitSummonQueued, '已招呼，退出插件页后即可看到')
-  assert.equal(container.querySelector('[data-dsh-whale-casual-visit]')?.parentElement?.querySelector('.knobs-feedback'), null)
+  assert.ok(!container.querySelector('[data-dsh-whale-casual-visit]')?.parentElement?.querySelector('.knobs-feedback'))
   assert.equal(commits(), hiddenCommits, 'summoning off-conversation causes zero overlay commits')
-  assert.equal(container.querySelector('[data-dsh-whale-post]'), null)
+  assert.ok(!container.querySelector('[data-dsh-whale-post]'))
 
   // Return to conversation (still without Activity Hub and with cadence='off'!): one-shot visitor surfaces cleanly
   await render(null)
@@ -1542,9 +1453,9 @@ test('casual visitor works in React UI (even without Activity Hub): one-shot sum
   assert.ok(getVisitor())
   assert.equal(getVisitor()?.getAttribute('data-pet-count'), '0')
   assert.equal(getVisitor()?.getAttribute('data-pat-count'), '0')
-  assert.equal(getVisitor()?.querySelector('.dwp-badge-idle'), null, 'casual visitor has no urgent !/? badge')
-  assert.equal(getVisitor()?.querySelector('.dwp-peek'), null, 'casual visitor has no request peek card')
-  assert.equal(getVisitor()?.querySelector('.dwp-dismiss'), null, 'casual visitor has no corner close button')
+  assert.ok(!getVisitor()?.querySelector('.dwp-badge-idle'), 'casual visitor has no urgent !/? badge')
+  assert.ok(!getVisitor()?.querySelector('.dwp-peek'), 'casual visitor has no request peek card')
+  assert.ok(!getVisitor()?.querySelector('.dwp-dismiss'), 'casual visitor has no corner close button')
   assert.equal(getVisitor()?.getAttribute('data-idle-hint'), null, 'idle tooltip is hidden initially')
   assert.equal(notes.at(-1), 480, 'emerge cue plays')
   await tick(400)
@@ -1965,7 +1876,7 @@ test('only whale-girl mounts eye patches, blinks via DOM attribute with zero Rea
   await act(async () => {
     container.querySelectorAll<HTMLButtonElement>('[data-dsh-whale-skin] [role="tab"]')[1]!.click()
   })
-  assert.equal(box(), null, 'sticker-whale does not mount eye-blink patches')
+  assert.ok(!box(), 'sticker-whale does not mount eye-blink patches')
   assert.equal(container.querySelectorAll('.dwp-eye-patch').length, 0)
 
   // Switching back to whale-girl restores eye patches; low random triggers happy exit held into diving
@@ -2359,17 +2270,22 @@ test('phrase fan radiates from the head, leans inward at side edges, and mirrors
 })
 
 test('normal whale in PondOverlay opens circular quick-phrases bubbles on hover/focus without Activity Hub and degrades cleanly when handoff turns off', async t => {
-  const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' })
+  const dom = installDomEnvironment({ fromUrl: import.meta.url })
   Object.defineProperty(dom.window.document, 'hidden', { configurable: true, get: () => false })
-  const prev = {
-    window: globalThis.window, document: globalThis.document, HTMLElement: globalThis.HTMLElement,
-    Node: globalThis.Node, IS_REACT_ACT_ENVIRONMENT: (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT,
-  }
-  Object.assign(globalThis, {
-    window: dom.window, document: dom.window.document, HTMLElement: dom.window.HTMLElement,
-    Node: dom.window.Node, IS_REACT_ACT_ENVIRONMENT: true,
+  const roots = loaded.createRootManager()
+  const ctx = createTestContext({
+    activeLocale: 'zh',
+    services: {
+      layout: { toggleSidebar() {} },
+      sessions: { list: createObservableSource({ byId: {} }) },
+    },
   })
-  t.after(() => { Object.assign(globalThis, prev); dom.window.close() })
+  t.after(async () => {
+    await roots.unmountAllAsync()
+    ctx.disposeSync()
+    ctx.assertClean()
+    dom.restore()
+  })
 
   const card = dom.window.document.createElement('div')
   card.setAttribute('data-composer-card', '')
@@ -2420,46 +2336,17 @@ test('normal whale in PondOverlay opens circular quick-phrases bubbles on hover/
     },
   }
 
-  let overlayRender: ((props: Record<string, unknown>) => React.ReactElement | null) | undefined
-  let phrasesScopeFn: ((scope: unknown) => void) | undefined
-  const disposers: (() => void)[] = []
-  const fakeCtx = {
-    effect(fn: () => (() => void) | void) { const d = fn(); if (typeof d === 'function') disposers.push(d) },
-    locale: { register: () => () => {} },
-    layout: { toggleSidebar() {} },
-    sessions: { list: { getSnapshot: () => ({ byId: {} }), subscribe: () => () => {} } },
-    slots: {
-      inject: (_n: string, m: () => () => void) => m(),
-      register(opts: { name: string }, render: (props: Record<string, unknown>) => React.ReactElement | null) {
-        if (opts.name === 'shell.overlay') overlayRender = render
-        return () => {}
-      },
-    },
-    inject(deps: string[], fn: (scope: unknown) => void) {
-      if (deps.includes('quickPhrases')) phrasesScopeFn = fn
-    },
-  }
-
-  plugin.apply(fakeCtx as never)
-  assert.ok(overlayRender && phrasesScopeFn)
-
-  let detachPhrases: (() => void) | undefined
-  phrasesScopeFn({
-    get: () => service,
-    effect(fn: () => (() => void) | void) { const d = fn(); if (typeof d === 'function') detachPhrases = d },
-  })
+  plugin.apply(ctx as never)
+  const overlayRender = ctx.slots.require('shell.overlay').component
+  ctx.setService('quickPhrases', service)
   assert.ok(summonCb)
 
-  const mount = dom.window.document.createElement('div')
-  dom.window.document.body.appendChild(mount)
-  const root = createRoot(mount)
   const tr = (k: keyof typeof plugin.LABELS.zh) => plugin.LABELS.zh[k]
-  await act(async () => {
-    root.render(overlayRender!({
-      t: tr,
-      usePanelInfo: (sel: (s: { activePanelId: null }) => unknown) => sel({ activePanelId: null }),
-    }))
-  })
+  const mounted = await roots.mountAsync(overlayRender({
+    t: tr,
+    usePanelInfo: (sel: (s: { activePanelId: null }) => unknown) => sel({ activePanelId: null }),
+  }))
+  const mount = mounted.container
 
   // Corner summon spawns a normal .dwp-whale (kind='visitor') without Activity Hub; popup stays hidden and idle
   await act(async () => { summonCb?.() })
@@ -2467,7 +2354,7 @@ test('normal whale in PondOverlay opens circular quick-phrases bubbles on hover/
   const whaleEl = mount.querySelector<HTMLElement>('.dwp-whale[data-whale-kind="visitor"]')!
   assert.ok(whaleEl, 'corner summon mounts a unified normal .dwp-whale inside PondOverlay without Activity Hub')
   assert.ok(whaleEl.querySelector('.dwp-sprite-box'), 'reuses standard whale sprite + eye blink DOM')
-  assert.equal(whaleEl.querySelector('.dwp-dismiss'), null, 'no Activity Hub close button on normal whale')
+  assert.ok(!whaleEl.querySelector('.dwp-dismiss'), 'no Activity Hub close button on normal whale')
   const popupEl = whaleEl.querySelector<HTMLElement>('[data-dsh-whale-phrase-bubbles]')!
   assert.ok(popupEl?.classList.contains('dwp-popup'), 'phrases popup shares the unified .dwp-popup CSS base')
   assert.equal(whaleEl.getAttribute('data-hovered'), null)
@@ -2586,7 +2473,7 @@ test('normal whale in PondOverlay opens circular quick-phrases bubbles on hover/
     for (const l of [...stateListeners]) l()
   })
   assert.ok(mount.querySelector('.dwp-whale[data-whale-kind="visitor"]'), 'disabling handoff keeps the normal whale floating')
-  assert.equal(mount.querySelector('[data-dsh-whale-phrase-bubbles]'), null, 'phrase bubbles detach when handoff turns off')
+  assert.ok(!mount.querySelector('[data-dsh-whale-phrase-bubbles]'), 'phrase bubbles detach when handoff turns off')
   assert.ok(mount.querySelector('.dwp-visitor-tip'), 'reverts seamlessly to normal visitor tooltip')
 
   // Re-enabling handoff immediately restores phrase bubbles on the same whale
@@ -2604,20 +2491,19 @@ test('normal whale in PondOverlay opens circular quick-phrases bubbles on hover/
   assert.equal(mount.querySelector('.dwp-whale[data-whale-kind="visitor"]')?.getAttribute('data-petted-exit'), 'true')
 
   // Detaching quickPhrases cleanly disconnects phrases service
-  await act(async () => { detachPhrases?.() })
+  await act(async () => { ctx.removeService('quickPhrases') })
 
-  await act(async () => { root.unmount() })
-  for (const d of disposers.reverse()) d()
+  await mounted.unmountAsync()
 })
 
 test('chat aside (Session Panel / Forge) avoidance respects water zones, real flow bounds, drag swim-back, and buoy', () => {
-  const dom = new JSDOM(
-    '<!doctype html><html><body>'
-    + '<div id="main-panel"><div data-slot="main"><div id="main-inner">'
-    +   '<div data-conversation-content="" data-conversation-variant="main">'
-    +     '<div data-chat-aside=""><div data-slot="conversation.chat.aside">'
-    +       '<span data-session-panel-probe=""></span>'
-    +       '<aside id="sp-main" data-session-panel="docked"></aside>'
+  const dom = installDomEnvironment({
+    fromUrl: import.meta.url,
+    html: '<div id="main-panel"><div data-slot="main"><div id="main-inner">'
+      +   '<div data-conversation-content="" data-conversation-variant="main">'
+      +     '<div data-chat-aside=""><div data-slot="conversation.chat.aside">'
+      +       '<span data-session-panel-probe=""></span>'
+      +       '<aside id="sp-main" data-session-panel="docked"></aside>'
     +     '</div></div>'
     +     '<div id="chat-flow" data-chat-flow=""></div>'
     +   '</div>'
@@ -2626,9 +2512,8 @@ test('chat aside (Session Panel / Forge) avoidance respects water zones, real fl
     +   '<div data-slot="conversation.chat.aside"><aside id="sp-embedded"></aside></div>'
     +   '<div id="embedded-flow" data-chat-flow=""></div>'
     + '</div>'
-    + '<div data-composer-seat=""><div data-slot="conversation.composer"><div id="comp-card"></div></div></div>'
-    + '</body></html>',
-  )
+    + '<div data-composer-seat=""><div data-slot="conversation.composer"><div id="comp-card"></div></div></div>',
+  })
   Object.defineProperty(dom.window, 'innerWidth', { value: 1440 })
   Object.defineProperty(dom.window, 'innerHeight', { value: 900 })
   const zero = () => ({ left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 })
@@ -2706,7 +2591,7 @@ test('chat aside (Session Panel / Forge) avoidance respects water zones, real fl
   dom.window.document.getElementById('sp-main')!.remove()
   const closed = plugin.measurePondGeometry(dom.window.document)
   assert.equal(closed.asideObstacle, undefined)
-  dom.window.close()
+  dom.restore()
 })
 
 test('opening Session Panel slides existing & user-pinned whales aside in margin/dock (preserving active), but leaves free untouched', () => {
@@ -2980,32 +2865,35 @@ test('horizontal layout anchors whales outward from conversation center in absol
   assert.equal(plugin.facingForPosition(680, forgeShifted), 'right', 'left of chat center (712) faces right toward chat')
 
   // 4) collectObservableLayoutBoxes includes sidebar layout box so sidebar expand/collapse triggers relayout
-  const dom = new JSDOM('<!doctype html><html><body><div id="sb-col"><div data-slot="sidebar"><div id="sb-in"></div></div></div><div id="m-col"><div data-slot="main"><div id="m-in"></div></div></div></body></html>')
-  const zero = () => ({ left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 })
-  dom.window.document.querySelector('[data-slot="sidebar"]')!.getBoundingClientRect = zero as never
-  dom.window.document.getElementById('sb-col')!.getBoundingClientRect = () => ({ left: 0, top: 0, right: 260, bottom: 900, width: 260, height: 900 }) as never
-  dom.window.document.getElementById('sb-in')!.getBoundingClientRect = () => ({ left: 0, top: 0, right: 260, bottom: 900, width: 260, height: 900 }) as never
-  dom.window.document.querySelector('[data-slot="main"]')!.getBoundingClientRect = zero as never
-  dom.window.document.getElementById('m-col')!.getBoundingClientRect = () => ({ left: 260, top: 0, right: 1440, bottom: 900, width: 1180, height: 900 }) as never
-  dom.window.document.getElementById('m-in')!.getBoundingClientRect = () => ({ left: 260, top: 0, right: 1440, bottom: 900, width: 1180, height: 900 }) as never
-  const obsBoxes = plugin.collectObservableLayoutBoxes(dom.window.document)
-  assert.ok(obsBoxes.includes(dom.window.document.getElementById('sb-col')!), 'observes sidebar column')
-  assert.ok(obsBoxes.includes(dom.window.document.getElementById('sb-in')!), 'observes sidebar inner box')
-  dom.window.close()
+  const dom = installDomEnvironment({
+    fromUrl: import.meta.url,
+    html: '<div id="sb-col"><div data-slot="sidebar"><div id="sb-in"></div></div></div><div id="m-col"><div data-slot="main"><div id="m-in"></div></div></div>',
+  })
+  try {
+    const zero = () => ({ left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 })
+    dom.window.document.querySelector('[data-slot="sidebar"]')!.getBoundingClientRect = zero as never
+    dom.window.document.getElementById('sb-col')!.getBoundingClientRect = () => ({ left: 0, top: 0, right: 260, bottom: 900, width: 260, height: 900 }) as never
+    dom.window.document.getElementById('sb-in')!.getBoundingClientRect = () => ({ left: 0, top: 0, right: 260, bottom: 900, width: 260, height: 900 }) as never
+    dom.window.document.querySelector('[data-slot="main"]')!.getBoundingClientRect = zero as never
+    dom.window.document.getElementById('m-col')!.getBoundingClientRect = () => ({ left: 260, top: 0, right: 1440, bottom: 900, width: 1180, height: 900 }) as never
+    dom.window.document.getElementById('m-in')!.getBoundingClientRect = () => ({ left: 260, top: 0, right: 1440, bottom: 900, width: 1180, height: 900 }) as never
+    const obsBoxes = plugin.collectObservableLayoutBoxes(dom.window.document)
+    assert.ok(obsBoxes.includes(dom.window.document.getElementById('sb-col')!), 'observes sidebar column')
+    assert.ok(obsBoxes.includes(dom.window.document.getElementById('sb-in')!), 'observes sidebar inner box')
+  } finally {
+    dom.restore()
+  }
 })
 
 test('pond state store validates payloads, deduplicates identical writes, clears when empty, and rejects corrupt data', () => {
   let setCalls = 0
   let removeCalls = 0
-  const map = new Map<string, string>()
-  const trackedStorage: Storage = {
-    get length() { return map.size },
-    clear() { map.clear() },
-    getItem(k: string) { return map.get(k) ?? null },
-    key(i: number) { return [...map.keys()][i] ?? null },
-    removeItem(k: string) { removeCalls += 1; map.delete(k) },
-    setItem(k: string, v: string) { setCalls += 1; map.set(k, v) },
-  }
+  const trackedStorage = createMemoryStorage(undefined, {
+    onMutate(mutation) {
+      if (mutation.newValue === null) removeCalls += 1
+      else setCalls += 1
+    },
+  })
 
   const store = plugin.createPondStateStore(trackedStorage)
   assert.equal(store.load(), null)
@@ -3274,53 +3162,27 @@ test('lifecycle persists and restores all whale positions, physical properties, 
 
 test('PondOverlay persists whales, scales, pets, and mid-glide drop positions across panel switches and full session reopen', async t => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 5000 })
-  const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
-    url: 'http://localhost/', pretendToBeVisual: true,
-  })
+  const dom = installDomEnvironment({ fromUrl: import.meta.url, html: '<div id="root"></div>' })
   Object.defineProperty(dom.window, 'innerWidth', { value: 1440, configurable: true })
   Object.defineProperty(dom.window, 'innerHeight', { value: 900, configurable: true })
-  const prev = {
-    window: globalThis.window, document: globalThis.document,
-    localStorage: globalThis.localStorage,
-    IS_REACT_ACT_ENVIRONMENT: (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT,
-  }
-  Object.assign(globalThis, {
-    window: dom.window, document: dom.window.document,
-    localStorage: dom.window.localStorage,
-    IS_REACT_ACT_ENVIRONMENT: true,
-  })
   const origRandom = Math.random
   let rIdx = 0
   const rVals = [0.95, 0.1, 0.25, 0.85, 0.5]
   Math.random = () => rVals[rIdx++ % rVals.length]!
   t.after(() => {
     Math.random = origRandom
-    Object.assign(globalThis, prev)
-    dom.window.close()
+    dom.restore()
   })
 
   const mountSession = () => {
-    let overlayRender: ((props: Record<string, unknown>) => React.ReactNode) | undefined
-    let settingsRender: ((props: Record<string, unknown>) => React.ReactNode) | undefined
-    let phrasesScopeFn: ((scope: unknown) => void) | undefined
-    const effects: (() => void)[] = []
-    plugin.apply({
-      effect(fn: () => (() => void) | void) { const d = fn(); if (typeof d === 'function') effects.push(d); return d },
-      sessions: { list: { getSnapshot: () => ({ byId: {} }), subscribe: () => () => {} } },
-      locale: { register: () => () => {} },
-      layout: { toggleSidebar() {} },
-      slots: {
-        inject: (_n: string, m: () => () => void) => m(),
-        register(opts: { name: string }, comp: (props: Record<string, unknown>) => React.ReactNode) {
-          if (opts.name === 'shell.overlay') overlayRender = comp
-          if (opts.name === 'plugins.bundle.config') settingsRender = comp
-          return () => {}
-        },
+    const ctx = createTestContext({
+      activeLocale: 'en',
+      services: {
+        layout: { toggleSidebar() {} },
+        sessions: { list: createObservableSource({ byId: {} }) },
       },
-      inject(deps: string[], fn: (scope: unknown) => void) {
-        if (deps.includes('quickPhrases')) phrasesScopeFn = fn
-      },
-    } as never)
+    })
+    plugin.apply(ctx as never)
 
     let summonPhrasesCb: (() => void) | null = null
     const phrasesStateSnap = {
@@ -3348,28 +3210,26 @@ test('PondOverlay persists whales, scales, pets, and mid-glide drop positions ac
       },
     }
 
-    let detachPhrases: (() => void) | undefined
-    const container = dom.window.document.getElementById('root')!
-    const root = createRoot(container)
+    const overlayRender = ctx.slots.require('shell.overlay').component
+    const settingsRender = ctx.slots.require('plugins.bundle.config').component
+    const roots = loaded.createRootManager()
+    const mounted = roots.mount(null)
     const tr = (k: keyof typeof plugin.LABELS.en) => plugin.LABELS.en[k]
     const render = (activePanelId: string | null) => act(async () => {
-      root.render(React.createElement(React.Fragment, null,
-        overlayRender!({ t: tr, usePanelInfo: (sel: (s: { activePanelId: string | null }) => unknown) => sel({ activePanelId }) }),
-        settingsRender!({ view: 'page', t: tr }),
+      mounted.root.render(React.createElement(React.Fragment, null,
+        overlayRender({ t: tr, usePanelInfo: (sel: (s: { activePanelId: string | null }) => unknown) => sel({ activePanelId }) }),
+        settingsRender({ view: 'page', t: tr }),
       ))
     })
     const connectPhrases = () => act(async () => {
-      phrasesScopeFn!({
-        get: () => phrasesService,
-        effect(fn: () => (() => void) | void) { const d = fn(); if (typeof d === 'function') detachPhrases = d },
-      })
+      ctx.setService('quickPhrases', phrasesService)
     })
     const unmount = async () => {
-      await act(async () => { root.unmount() })
-      detachPhrases?.()
-      for (const d of effects.reverse()) d()
+      await roots.unmountAllAsync()
+      ctx.disposeSync()
+      ctx.assertClean()
     }
-    return { container, render, connectPhrases, summonPhrases: () => act(async () => { summonPhrasesCb?.() }), unmount }
+    return { container: mounted.container, render, connectPhrases, summonPhrases: () => act(async () => { summonPhrasesCb?.() }), unmount }
   }
 
   // Session 1 (no Activity Hub, casualVisit='off'): enable sizeJitter, disable singleVisitor, summon via Say hi + corner, pet/pat, flick + pagehide
@@ -3438,7 +3298,7 @@ test('PondOverlay persists whales, scales, pets, and mid-glide drop positions ac
   assert.equal(vis2.getAttribute('data-phase'), 'floating')
   assert.equal(vis2.getAttribute('data-pet-count'), '1')
   assert.equal(vis2.getAttribute('data-petted'), 'true')
-  assert.equal(vis2.querySelector('[data-burst-kind]'), null)
+  assert.ok(!vis2.querySelector('[data-burst-kind]'))
   assert.equal(vis2.style.left, `${savedVis.slot.x}px`)
   assert.equal(vis2.style.top, `${savedVis.slot.y}px`)
   assert.equal(vis2.querySelector<HTMLButtonElement>('.dwp-btn')!.style.getPropertyValue('--dwp-scale'), visScale1)
@@ -3478,19 +3338,19 @@ test('PondOverlay persists whales, scales, pets, and mid-glide drop positions ac
 })
 
 test('isRightbarFullscreen ignores split/closed/hidden sessions and asymmetric narrow wings escape to the left when room fits', () => {
-  const dom = new JSDOM(
-    '<!doctype html><html><body>'
-    + '<div id="frame">'
-    +   '<div data-rightbar-col=""><div data-slot="rightbar">'
-    +     '<div id="bg-sess" data-sidebar-right-session="bg" hidden="">'
-    +       '<div data-sidebar-right-panel="fullscreen" data-sidebar-right-open=""></div>'
-    +     '</div>'
-    +     '<div id="fg-sess" data-sidebar-right-session="fg">'
-    +       '<div id="fg-panel" data-sidebar-right-panel="push" data-sidebar-right-open=""></div>'
-    +     '</div>'
-    +   '</div></div>'
-    + '</div></body></html>',
-  )
+  const dom = installDomEnvironment({
+    fromUrl: import.meta.url,
+    html: '<div id="frame">'
+      +   '<div data-rightbar-col=""><div data-slot="rightbar">'
+      +     '<div id="bg-sess" data-sidebar-right-session="bg" hidden="">'
+      +       '<div data-sidebar-right-panel="fullscreen" data-sidebar-right-open=""></div>'
+      +     '</div>'
+      +     '<div id="fg-sess" data-sidebar-right-session="fg">'
+      +       '<div id="fg-panel" data-sidebar-right-panel="push" data-sidebar-right-open=""></div>'
+      +     '</div>'
+      +   '</div></div>'
+      + '</div>',
+  })
   const doc = dom.window.document
   const frame = doc.getElementById('frame')!
   const fgPanel = doc.getElementById('fg-panel')!
@@ -3505,7 +3365,7 @@ test('isRightbarFullscreen ignores split/closed/hidden sessions and asymmetric n
 
   frame.setAttribute('data-rightbar-fullscreen', '')
   assert.equal(plugin.isRightbarFullscreen(doc), true, 'detects frame-level data-rightbar-fullscreen marker')
-  dom.window.close()
+  dom.restore()
 
   // Asymmetric left wing (84px >= 80px rest clearance, < 90px nominal 10px exit pad) vs 112px right wing:
   // escaping the composer keeps a left-side whale on the left instead of teleporting across to the right.
@@ -3686,7 +3546,7 @@ test('PondOverlay defers cold-load persisted visitor restoration while fullscree
   await m2.render(null)
   await m2.tick(50)
 
-  assert.equal(m2.container.querySelector('.dwp-whale'), null, 'persisted visitor waits while fullscreen rightbar covers page on cold load')
+  assert.ok(!m2.container.querySelector('.dwp-whale'), 'persisted visitor waits while fullscreen rightbar covers page on cold load')
   const storedCold = plugin.createPondStateStore(m2.container.ownerDocument.defaultView!.localStorage).load()!
   assert.deepEqual(storedCold.whales[0].slot, LEFT_COMPOSER_SLOT, 'cold load under fullscreen rightbar preserves original persisted slot')
 
