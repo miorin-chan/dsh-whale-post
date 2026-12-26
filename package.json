@@ -1,6 +1,6 @@
 {
   "name": "@miorin/dsh-whale-post",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "MIT",
   "description": "Surfaces pending approvals and questions from the Activity Hub as breaching whales over the workspace.",
   "type": "module",

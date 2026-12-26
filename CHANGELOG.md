@@ -2,8 +2,9 @@
 
 All notable changes to `@miorin/dsh-whale-post` are documented in this file.
 
-## Unreleased
+## 0.1.1 — 2026-12-26
 
+- Support the DSH 0.4.0 release line.
 - Froze pond relayout and deferred cold-load hydration while a fullscreen right sidebar covers the conversation,
   preventing the hidden `rightbarTrack` squeeze underneath from dragging whales or corrupting their saved `offsetX`,
   and clamped side obstacle exits to safe bounds so narrow side wings beside the composer do not flip whales
