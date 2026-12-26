@@ -2,6 +2,11 @@
 
 All notable changes to `@miorin/dsh-whale-post` are documented in this file.
 
+## Unreleased
+
+- The first click after opening DSH no longer pauses the page while the audio device opens.
+  The device now opens with the first whale sound, except in Safari, which allows sound only right after a click.
+
 ## 0.1.1 — 2026-12-26
 
 - Support the DSH 0.4.0 release line.

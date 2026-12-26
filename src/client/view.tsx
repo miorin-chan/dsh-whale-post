@@ -955,7 +955,7 @@ export function PondOverlay({ ctx, bridge, phrasesBridge, prefsStore, pondStorag
     }
     const onGesture = () => { detach(); sound.unlock() }
     const sync = () => {
-      if (sound.isUnlocked() || !prefsStore.getSnapshot().soundEnabled) detach()
+      if (!sound.needsUnlock() || !prefsStore.getSnapshot().soundEnabled) detach()
       else if (!armed) {
         armed = true
         window.addEventListener('pointerdown', onGesture, { passive: true })

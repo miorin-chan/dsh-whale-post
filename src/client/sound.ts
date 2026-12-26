@@ -1,7 +1,13 @@
 /** Zero-asset Web Audio API waterdrop synthesizer with gesture unlock and safe silent fallback. */
 
 export type SoundCue = 'emerge' | 'tap' | 'dive' | 'clear' | 'preview' | 'pet' | 'pat' | 'happy-dive'
-export interface SoundEngine { isUnlocked(): boolean; unlock(): void; play(cue: SoundCue, enabled: boolean): void; dispose(): void }
+export interface SoundEngine {
+  /** Whether a gesture still has to call `unlock()` before the whales can be heard. */
+  needsUnlock(): boolean
+  unlock(): void
+  play(cue: SoundCue, enabled: boolean): void
+  dispose(): void
+}
 
 interface AudioContextLike {
   readonly state: string
@@ -34,6 +40,14 @@ function defaultCreateContext(): AudioContextLike | null {
   try { return new Ctor() } catch { return null }
 }
 
+/**
+ * The page's gesture record, where a gesture at any earlier time lets a context start.
+ * WebKit, the only engine with `GestureEvent`, forgets a gesture within seconds and gives `undefined` here.
+ */
+function lastingActivation(): Pick<UserActivation, 'hasBeenActive'> | undefined {
+  return typeof window === 'undefined' || 'GestureEvent' in window ? undefined : navigator.userActivation
+}
+
 export function createSoundEngine(options: {
   readonly now?: () => number
   readonly isDocumentHidden?: () => boolean
@@ -42,31 +56,35 @@ export function createSoundEngine(options: {
   const now = options.now ?? (() => Date.now())
   const isHidden = options.isDocumentHidden ?? (() => typeof document !== 'undefined' && document.hidden)
   const createCtx = options.createContext ?? defaultCreateContext
+  // Opening the audio device blocks Chromium's main thread for over 100 ms.
+  // With a lasting record that happens on the first cue, not on the first click anywhere on the page.
+  const activation = lastingActivation()
 
   let ctx: AudioContextLike | null = null
   let unlocked = false
   let disposed = false
   let lastEmergeAt = -Infinity
 
-  const ensure = (fromGesture: boolean): AudioContextLike | null => {
+  const ensure = (mayStart: boolean): AudioContextLike | null => {
     if (disposed) return null
-    if (!ctx && (fromGesture || unlocked)) ctx = createCtx()
+    if (!ctx && (mayStart || unlocked)) ctx = createCtx()
     if (!ctx) return null
-    if (ctx.state === 'suspended' && fromGesture) {
+    if (ctx.state === 'suspended' && mayStart) {
       try { void Promise.resolve(ctx.resume()).catch(() => {}) } catch {}
     }
     return ctx
   }
 
   return {
-    isUnlocked: () => unlocked,
-    unlock() { if (!disposed) { unlocked = true; ensure(true) } },
+    needsUnlock: () => !activation && !unlocked,
+    unlock() { if (!disposed && !activation) { unlocked = true; ensure(true) } },
     play(cue, enabled) {
       if (disposed || (cue !== 'preview' && (!enabled || isHidden()))) return
-      const fromGesture = cue === 'tap' || cue === 'preview' || cue === 'pet' || cue === 'pat' || cue === 'happy-dive'
-      if (fromGesture) unlocked = true
-      const audio = ensure(fromGesture)
-      if (!audio || (!fromGesture && audio.state === 'suspended')) return
+      const mayStart = activation?.hasBeenActive
+        || cue === 'tap' || cue === 'preview' || cue === 'pet' || cue === 'pat' || cue === 'happy-dive'
+      if (mayStart) unlocked = true
+      const audio = ensure(mayStart)
+      if (!audio || (!mayStart && audio.state === 'suspended')) return
       if (cue === 'emerge') {
         const ts = now()
         if (ts - lastEmergeAt < 350) return

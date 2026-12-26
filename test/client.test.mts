@@ -448,7 +448,7 @@ test('lifecycle filters non-attention/navigation rows, enforces FIFO cap, click 
 function audioContext(note: (hz: number) => void, close = () => {}) {
   const param = { setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} }
   return {
-    state: 'running', currentTime: 0, destination: {} as AudioNode, resume() {}, close,
+    state: 'suspended', currentTime: 0, destination: {} as AudioNode, resume() { this.state = 'running' }, close,
     createOscillator: () => ({
       frequency: { ...param, setValueAtTime: note }, connect() {}, start() {}, stop() {},
     } as unknown as OscillatorNode),
@@ -471,13 +471,13 @@ test('sound engine unlocks lazily, throttles emerge, respects mute/hidden, and d
 
   const engine = plugin.createSoundEngine({ now: () => clock, isDocumentHidden: () => hidden, createContext: makeAudioCtx })
   // Before user gesture unlock, emerge does not create AudioContext
-  assert.equal(engine.isUnlocked(), false)
+  assert.equal(engine.needsUnlock(), true)
   engine.play('emerge', true)
   assert.equal(created, 0)
 
   // Unlock + emerge plays once and throttles within 350ms
   engine.unlock()
-  assert.equal(engine.isUnlocked(), true)
+  assert.equal(engine.needsUnlock(), false)
   assert.equal(created, 1)
   engine.play('emerge', true)
   engine.play('emerge', true)
@@ -511,7 +511,12 @@ test('sound engine unlocks lazily, throttles emerge, respects mute/hidden, and d
   assert.equal(closed, true)
 })
 
-function mountPond(test: TestContext, initialRows: ActivityRow[] = [], initialStorage?: Record<string, string>) {
+function mountPond(
+  test: TestContext,
+  initialRows: ActivityRow[] = [],
+  initialStorage?: Record<string, string>,
+  browser: 'webkit' | 'chromium' = 'webkit',
+) {
   test.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 })
   const dom = installDomEnvironment({
     fromUrl: import.meta.url,
@@ -523,6 +528,9 @@ function mountPond(test: TestContext, initialRows: ActivityRow[] = [], initialSt
   Object.defineProperty(dom.window, 'AudioContext', {
     value: function () { audioContexts += 1; return audioContext(hz => notes.push(hz)) },
   })
+  const activation = { hasBeenActive: false }
+  Object.defineProperty(dom.window.navigator, 'userActivation', { value: activation })
+  if (browser === 'webkit') Object.defineProperty(dom.window, 'GestureEvent', { value: class {} })
 
   let feed = makeFeed(initialRows)
   const feedListeners = new Set<() => void>()
@@ -594,7 +602,7 @@ function mountPond(test: TestContext, initialRows: ActivityRow[] = [], initialSt
   })
   return {
     container: mounted.container, render, connect, publish, select, notes, activations, feedListeners,
-    audioContexts: () => audioContexts,
+    audioContexts: () => audioContexts, activation,
     commits: () => commits, suppressed: () => suppressedCount, disconnect,
     tick: (ms: number) => act(async () => { test.mock.timers.tick(ms) }),
   }
@@ -703,6 +711,30 @@ test('soundEnabled=true unlocks once on initial gesture and cleans up both liste
   await render('plugins')
   assert.deepEqual(listeners(), { pointerdown: 0, keydown: 0 }, 'panel switches do not re-arm unlocked gesture listeners')
   await act(async () => { publish(makeRow('enabled-1')) })
+  assert.deepEqual(notes, [480])
+})
+
+test('outside WebKit no click opens the audio device, and the first cue after one does', async test => {
+  const { container, render, connect, publish, notes, audioContexts, activation } =
+    mountPond(test, [], { [plugin.PREF_KEYS.soundEnabled]: '1' }, 'chromium')
+  const listeners = trackGestureListeners()
+  await render('plugins')
+  await connect()
+  await act(async () => { publish(makeRow('before-gesture')) })
+  assert.equal(audioContexts(), 0, 'the browser would refuse to start audio on an untouched page')
+
+  activation.hasBeenActive = true
+  window.dispatchEvent(new window.Event('pointerdown'))
+  const soundSwitch = container.querySelector<HTMLButtonElement>('[data-dsh-whale-sound] [role="switch"]')!
+  for (const enabled of ['false', 'true']) {
+    await act(async () => { soundSwitch.click() })
+    assert.equal(soundSwitch.getAttribute('aria-checked'), enabled)
+  }
+  assert.equal(audioContexts(), 0)
+  assert.deepEqual(listeners(), { pointerdown: 0, keydown: 0 })
+
+  await act(async () => { publish(makeRow('before-gesture'), makeRow('after-gesture')) })
+  assert.equal(audioContexts(), 1)
   assert.deepEqual(notes, [480])
 })
 
