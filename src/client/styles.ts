@@ -74,7 +74,6 @@ body[data-ds-dark-theme] .dwp-layer {
 .dwp-drop { position: absolute; width: 4.5px; height: 4.5px; border-radius: 50%; background: var(--dwp-water); opacity: 0; pointer-events: none; }
 .dwp-drop-1 { left: -24px; top: 14px; animation: dwp-drop-l 460ms ease-out forwards; }
 .dwp-drop-2 { left: 22px; top: 12px; animation: dwp-drop-r 480ms ease-out 30ms forwards; }
-.dwp-drop-3 { left: 2px; top: 8px; width: 3.5px; height: 3.5px; animation: dwp-drop-c 420ms ease-out 15ms forwards; }
 .dwp-iz-star { position: absolute; width: 10px; height: 10px; pointer-events: none; opacity: 0; }
 .dwp-iz-star-1 { left: -34px; top: 2px; animation: dwp-iz-star 860ms ease-out 70ms forwards; }
 .dwp-iz-star-2 { left: 26px; top: -4px; animation: dwp-iz-star 880ms ease-out 140ms forwards; }
@@ -313,7 +312,6 @@ ${POPUP_OPEN} .dwp-peek,
 @keyframes dwp-ring-iz { 0% { transform: scale(0.34); opacity: 0.82; } 55% { opacity: 0.48; } 100% { transform: scale(1.42); opacity: 0; } }
 @keyframes dwp-drop-l { 0% { transform: translate(0, 0) scale(0.7); opacity: 0.85; } 45% { transform: translate(-8px, -11px) scale(1); opacity: 0.85; } 100% { transform: translate(-15px, 6px) scale(0.4); opacity: 0; } }
 @keyframes dwp-drop-r { 0% { transform: translate(0, 0) scale(0.7); opacity: 0.85; } 45% { transform: translate(8px, -12px) scale(1); opacity: 0.85; } 100% { transform: translate(15px, 6px) scale(0.4); opacity: 0; } }
-@keyframes dwp-drop-c { 0% { transform: translate(0, 0) scale(0.7); opacity: 0.8; } 50% { transform: translate(0, -14px) scale(1); opacity: 0.8; } 100% { transform: translate(2px, 5px) scale(0.35); opacity: 0; } }
 @keyframes dwp-iz-star { 0% { transform: translateY(6px) scale(0.4); opacity: 0; } 35% { transform: translateY(-4px) scale(1) rotate(20deg); opacity: 0.92; } 100% { transform: translateY(-14px) scale(0.55) rotate(45deg); opacity: 0; } }
 @keyframes dwp-happy-heart-l { 0% { transform: translate(4px, 6px) scale(0.45) rotate(-10deg); opacity: 0; } 30% { transform: translate(-4px, -6px) scale(1.05) rotate(-14deg); opacity: 0.95; } 100% { transform: translate(-10px, -22px) scale(0.68) rotate(-6deg); opacity: 0; } }
 @keyframes dwp-happy-heart-r { 0% { transform: translate(-4px, 6px) scale(0.4) rotate(10deg); opacity: 0; } 34% { transform: translate(4px, -7px) scale(1) rotate(14deg); opacity: 0.92; } 100% { transform: translate(10px, -21px) scale(0.62) rotate(6deg); opacity: 0; } }

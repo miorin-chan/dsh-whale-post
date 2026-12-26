@@ -74,7 +74,6 @@ function HeartSparkle({ className }: { className: string }) {
 }
 
 const SIDE_DROPS = <><span className="dwp-drop dwp-drop-1" /><span className="dwp-drop dwp-drop-2" /></>
-const CROWN_DROPS = <>{SIDE_DROPS}<span className="dwp-drop dwp-drop-3" /></>
 
 /** Rings lie on the water and pass behind the whale. */
 const RIPPLE_RINGS: Record<RippleKind, ReactNode> = {
@@ -91,8 +90,8 @@ const RIPPLE_RINGS: Record<RippleKind, ReactNode> = {
 
 /** Drops, hearts, and stars fly off the surface in front of the whale. */
 const RIPPLE_SPLASHES: Partial<Record<RippleKind, ReactNode>> = {
-  emerge: CROWN_DROPS,
-  pat: CROWN_DROPS,
+  emerge: SIDE_DROPS,
+  pat: SIDE_DROPS,
   'happy-dive': <>
     <HeartSparkle className="dwp-happy-heart dwp-happy-heart-1" />
     <HeartSparkle className="dwp-happy-heart dwp-happy-heart-2" />
