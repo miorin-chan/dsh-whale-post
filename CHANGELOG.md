@@ -28,6 +28,8 @@ All notable changes to `@miorin/dsh-whale-post` are documented in this file.
 - Redrew the water surface with a tapered waterline and two continuous fading ripples, and lightened the sprite shadow.
 - Fixed ripples, drops, and round controls inheriting DSH's superellipse corners,
   which flattened ripples into racetrack shapes.
+- Fixed ripples showing through a diving whale: the body now stays opaque until it sinks below the waterline,
+  and drops, hearts, and stars splash in front of the whale instead of behind it.
 - Noted on the detail page that these settings are saved only in the current browser or desktop app.
 
 ## 0.1.0 - 2026-12-19

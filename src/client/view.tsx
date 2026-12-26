@@ -25,6 +25,7 @@ import {
   createWhaleLifecycle,
   type PondRipple,
   type RequestWhaleEntity,
+  type RippleKind,
   type VisitorInteractionKind,
   type VisitorSignal,
   type VisitorWhaleEntity,
@@ -72,29 +73,60 @@ function HeartSparkle({ className }: { className: string }) {
   )
 }
 
+const SIDE_DROPS = <><span className="dwp-drop dwp-drop-1" /><span className="dwp-drop dwp-drop-2" /></>
+const CROWN_DROPS = <>{SIDE_DROPS}<span className="dwp-drop dwp-drop-3" /></>
+
+/** Rings lie on the water and pass behind the whale. */
+const RIPPLE_RINGS: Record<RippleKind, ReactNode> = {
+  emerge: <span className="dwp-ring dwp-ring-emerge" />,
+  hover: <span className="dwp-ring dwp-ring-hover" />,
+  tap: <span className="dwp-ring dwp-ring-tap" />,
+  pet: <span className="dwp-ring dwp-ring-pet" />,
+  pat: <><span className="dwp-ring dwp-ring-pat-a" /><span className="dwp-ring dwp-ring-pat-b" /></>,
+  dive: <><span className="dwp-ring dwp-ring-dive-a" /><span className="dwp-ring dwp-ring-dive-b" /></>,
+  'happy-dive': <><span className="dwp-ring dwp-ring-happy-outer" /><span className="dwp-ring dwp-ring-happy-inner" /></>,
+  wake: <span className="dwp-ring dwp-ring-wake" />,
+  'inbox-zero': <><span className="dwp-ring dwp-ring-iz-outer" /><span className="dwp-ring dwp-ring-iz-inner" /></>,
+}
+
+/** Drops, hearts, and stars fly off the surface in front of the whale. */
+const RIPPLE_SPLASHES: Partial<Record<RippleKind, ReactNode>> = {
+  emerge: CROWN_DROPS,
+  pat: CROWN_DROPS,
+  'happy-dive': <>
+    <HeartSparkle className="dwp-happy-heart dwp-happy-heart-1" />
+    <HeartSparkle className="dwp-happy-heart dwp-happy-heart-2" />
+    <StarSparkle className="dwp-iz-star dwp-iz-star-3" />
+    {SIDE_DROPS}
+  </>,
+  'inbox-zero': <>
+    <StarSparkle className="dwp-iz-star dwp-iz-star-1" />
+    <StarSparkle className="dwp-iz-star dwp-iz-star-2" />
+    <StarSparkle className="dwp-iz-star dwp-iz-star-3" />
+  </>,
+}
+
 function WaterRippleLayer({ ripples }: { readonly ripples: readonly PondRipple[] }) {
   if (ripples.length === 0) return null
   return (
     <div aria-hidden="true">
       {ripples.map(r => (
         <div key={r.id} className="dwp-ripple-anchor" style={{ left: `${r.x}px`, top: `${r.y}px` }} data-ripple-kind={r.kind}>
-          {r.kind === 'emerge' && <><span className="dwp-ring dwp-ring-emerge" /><span className="dwp-drop dwp-drop-1" /><span className="dwp-drop dwp-drop-2" /><span className="dwp-drop dwp-drop-3" /></>}
-          {r.kind === 'hover' && <span className="dwp-ring dwp-ring-hover" />}
-          {r.kind === 'tap' && <span className="dwp-ring dwp-ring-tap" />}
-          {r.kind === 'pet' && <span className="dwp-ring dwp-ring-pet" />}
-          {r.kind === 'pat' && <><span className="dwp-ring dwp-ring-pat-a" /><span className="dwp-ring dwp-ring-pat-b" /><span className="dwp-drop dwp-drop-1" /><span className="dwp-drop dwp-drop-2" /><span className="dwp-drop dwp-drop-3" /></>}
-          {r.kind === 'dive' && <><span className="dwp-ring dwp-ring-dive-a" /><span className="dwp-ring dwp-ring-dive-b" /></>}
-          {r.kind === 'happy-dive' && <>
-            <span className="dwp-ring dwp-ring-happy-outer" />
-            <span className="dwp-ring dwp-ring-happy-inner" />
-            <HeartSparkle className="dwp-happy-heart dwp-happy-heart-1" />
-            <HeartSparkle className="dwp-happy-heart dwp-happy-heart-2" />
-            <StarSparkle className="dwp-iz-star dwp-iz-star-3" />
-            <span className="dwp-drop dwp-drop-1" />
-            <span className="dwp-drop dwp-drop-2" />
-          </>}
-          {r.kind === 'wake' && <span className="dwp-ring dwp-ring-wake" />}
-          {r.kind === 'inbox-zero' && <><span className="dwp-ring dwp-ring-iz-outer" /><span className="dwp-ring dwp-ring-iz-inner" /><StarSparkle className="dwp-iz-star dwp-iz-star-1" /><StarSparkle className="dwp-iz-star dwp-iz-star-2" /><StarSparkle className="dwp-iz-star dwp-iz-star-3" /></>}
+          {RIPPLE_RINGS[r.kind]}
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function WaterSplashLayer({ ripples }: { readonly ripples: readonly PondRipple[] }) {
+  const splashes = ripples.filter(r => RIPPLE_SPLASHES[r.kind])
+  if (splashes.length === 0) return null
+  return (
+    <div className="dwp-splash-layer" aria-hidden="true">
+      {splashes.map(r => (
+        <div key={r.id} className="dwp-ripple-anchor" style={{ left: `${r.x}px`, top: `${r.y}px` }} data-splash-kind={r.kind}>
+          {RIPPLE_SPLASHES[r.kind]}
         </div>
       ))}
     </div>
@@ -1228,6 +1260,7 @@ export function PondOverlay({ ctx, bridge, phrasesBridge, prefsStore, pondStorag
           registerSettler={registerSettler}
         />
       ))}
+      <WaterSplashLayer ripples={pond.ripples} />
       {hasBuoy && (
         <button
           type="button"

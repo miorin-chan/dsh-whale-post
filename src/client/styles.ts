@@ -50,6 +50,8 @@ body[data-ds-dark-theme] .dwp-layer {
 .dwp-ring, .dwp-drop, .dwp-active-halo, .dwp-dismiss, .dwp-buoy-dot { corner-shape: round; }
 
 .dwp-ripple-anchor { position: fixed; width: 0; height: 0; pointer-events: none; }
+/* Matches the hovered whale's z-index and follows it in the DOM, so splashes stay in front of every whale */
+.dwp-splash-layer { position: relative; z-index: 4; pointer-events: none; }
 .dwp-ring {
   position: absolute; left: 0; top: 23px; width: 112px; height: 36px; margin: -18px 0 0 -56px;
   border-radius: 50%; border: 1.6px solid var(--dwp-water); box-sizing: border-box;
@@ -127,6 +129,7 @@ ${POPUP_OPEN} { z-index: 4; }
   -webkit-mask-image: linear-gradient(to bottom, transparent 0%, transparent 64%, rgba(0, 0, 0, 0.92) 70%, rgba(0, 0, 0, 0.44) 82%, transparent 95%);
   mask-image: linear-gradient(to bottom, transparent 0%, transparent 64%, rgba(0, 0, 0, 0.92) 70%, rgba(0, 0, 0, 0.44) 82%, transparent 95%);
 }
+.dwp-whale[data-phase="diving"] .dwp-submerged { animation: dwp-sub-fade 540ms ease-in forwards; }
 .dwp-sub-refract { position: absolute; inset: 0; filter: url(#dwp-refract) blur(0.65px) saturate(1.18); }
 .dwp-sub-body {
   position: absolute; left: 2px; top: 2px; width: 74px; height: 74px; object-fit: contain;
@@ -296,8 +299,10 @@ ${POPUP_OPEN} .dwp-peek,
 @keyframes dwp-happy { 0% { transform: translateY(0) scale(1); } 42% { transform: translateY(-8px) scale(0.95, 1.08); } 100% { transform: translateY(-3px) scale(1.03, 0.97); } }
 @keyframes dwp-happy-exit { 0% { transform: translateY(0) rotate(0deg) scale(1); } 26% { transform: translateY(-11px) rotate(-5.5deg) scale(0.93, 1.11); } 52% { transform: translateY(-2px) rotate(4.5deg) scale(1.07, 0.93); } 78% { transform: translateY(-9px) rotate(-3deg) scale(0.96, 1.06); } 100% { transform: translateY(-4px) rotate(0deg) scale(1.03, 0.97); } }
 @keyframes dwp-reject { 0% { transform: translateX(0) scale(1); } 30% { transform: translateX(-3px) scale(1.06, 0.95); } 68% { transform: translateX(3px) scale(1.04, 0.97); } 100% { transform: translateX(0) scale(1); } }
-@keyframes dwp-dive { 0% { transform: translateY(0) scale(1); opacity: 1; } 25% { transform: translateY(-4px) scale(1.05, 0.94); opacity: 1; } 100% { transform: translateY(48px) scale(0.82, 1.15); opacity: 0; } }
-@keyframes dwp-happy-dive { 0% { transform: translateY(-4px) rotate(0deg) scale(1.03, 0.97); opacity: 1; } 28% { transform: translateY(-10px) rotate(6deg) scale(0.96, 1.06); opacity: 1; } 100% { transform: translateY(48px) rotate(-4deg) scale(0.82, 1.16); opacity: 0; } }
+/* Dives stay opaque and sink until .dwp-clip hides the whole body: fading above the waterline would reveal the rings behind it */
+@keyframes dwp-dive { 0% { transform: translateY(0) scale(1); } 25% { transform: translateY(-4px) scale(1.05, 0.94); } 88%, 100% { transform: translateY(70px) scale(0.86, 1.12); } }
+@keyframes dwp-happy-dive { 0% { transform: translateY(-4px) rotate(0deg) scale(1.03, 0.97); } 28% { transform: translateY(-10px) rotate(6deg) scale(0.96, 1.06); } 88%, 100% { transform: translateY(72px) rotate(-4deg) scale(0.86, 1.12); } }
+@keyframes dwp-sub-fade { 0%, 45% { opacity: 1; } 100% { opacity: 0; } }
 @keyframes dwp-ring-expand { from { transform: scale(0.32); opacity: 0.72; } to { transform: scale(1.18); opacity: 0; } }
 @keyframes dwp-ring-hover { from { transform: scale(0.55); opacity: 0.48; } to { transform: scale(1.06); opacity: 0; } }
 @keyframes dwp-ring-tap { from { transform: scale(0.38); opacity: 0.78; } to { transform: scale(1.12); opacity: 0; } }

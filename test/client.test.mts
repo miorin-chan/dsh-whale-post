@@ -1624,7 +1624,22 @@ test('casual visitor works in React UI (even without Activity Hub): one-shot sum
   assert.equal(getVisitor()?.getAttribute('data-phase'), 'feedback-petted')
   assert.equal(getVisitor()?.getAttribute('data-petted-exit'), 'true')
   await tick(450)
-  assert.ok(container.querySelector('[data-ripple-kind="happy-dive"]'))
+  const rings = container.querySelector('[data-ripple-kind="happy-dive"]')
+  const splash = container.querySelector('[data-splash-kind="happy-dive"]')
+  assert.ok(rings && splash)
+  const follows = (a: Element, b: Element) => (a.compareDocumentPosition(b) & window.Node.DOCUMENT_POSITION_FOLLOWING) !== 0
+  assert.ok(follows(rings, getVisitor()!) && follows(getVisitor()!, splash), 'rings paint behind the diving whale, splashes in front')
+  assert.ok(!rings.querySelector('.dwp-happy-heart, .dwp-iz-star, .dwp-drop'), 'no splash is left behind the whale')
+  assert.equal(splash.querySelectorAll('.dwp-happy-heart, .dwp-iz-star, .dwp-drop').length, 5)
+  const css = container.querySelector('style')?.textContent ?? ''
+  const zIndex = (rule: RegExp) => Number(css.match(rule)?.[1])
+  assert.ok(
+    zIndex(/\.dwp-splash-layer \{[^}]*z-index: (\d+)/) >= zIndex(/\.dwp-whale:is\(\[data-hovered="true"\], \[data-focused="true"\]\) \{ z-index: (\d+)/),
+    'splashes stay in front of a whale dismissed while hovered',
+  )
+  const dives = css.match(/@keyframes dwp-(?:happy-)?dive .*/g) ?? []
+  assert.equal(dives.length, 2)
+  for (const frames of dives) assert.doesNotMatch(frames, /opacity/, 'a sinking body never turns see-through over the rings')
   assert.deepEqual(notes.slice(notesBeforeHappyExit), [587, 784, 988], 'interacted retreat plays 3-note joyful chime')
   await tick(700)
   assert.equal(Boolean(getVisitor()), false)
