@@ -5,7 +5,8 @@ import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
-import { ACTIVITY_HUB_SERVICE, createHubBridge } from './hub-client.js'
+import { connectActivityHub, supportsActivityFeed } from '@miorin/dsh-activity-bus'
+import { createHubBridge } from './hub-client.js'
 import { LABELS, NS } from './locale.js'
 import { createPhrasesBridge, QUICK_PHRASES_SERVICE } from './phrases-client.js'
 import { createPondStateStore } from './pond-storage.js'
@@ -44,9 +45,11 @@ export function apply(ctx: Context): void {
     ctx, bridge, phrasesBridge, prefsStore: prefs, pondStorage, sound, visitorSignal, t, usePanelInfo,
   }))), `${NS}: overlay`)
 
-  ctx.inject([ACTIVITY_HUB_SERVICE] as never, (scope: Context) => {
-    const candidate: unknown = scope.get(ACTIVITY_HUB_SERVICE as never)
-    scope.effect(() => bridge.attach(candidate), `${NS}: hub bridge`)
+  connectActivityHub(ctx, {
+    guard: supportsActivityFeed,
+    label: `${NS}: hub bridge`,
+    onConnected: hub => bridge.attach(hub),
+    onIncompatible: candidate => bridge.attach(candidate),
   })
 
   ctx.inject([QUICK_PHRASES_SERVICE] as never, (scope: Context) => {

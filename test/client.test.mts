@@ -140,7 +140,8 @@ test('hub bridge distinguishes compatible v1 hub, legacy/incompatible hub, and d
 
   const hub: CompatibleActivityHub = {
     version: 1,
-    surface: { getSnapshot: () => ({ wide: true, listVisible: false }), subscribe: () => () => {} },
+    surface: { getSnapshot: () => ({ wide: true, popoverOpen: false, dialogOpen: false, listVisible: false }), subscribe: () => () => {} },
+    registerSource: () => () => {},
     feed: { getSnapshot: () => makeFeed([]), subscribe: () => () => {} },
     activate() {},
     suppressAutoExpand: () => () => {},
@@ -186,13 +187,22 @@ test('preferences persist, sync across tabs, handle storage failure, and validat
   assert.equal(store.set('singleVisitor', false), true)
   assert.equal(storage.getItem(plugin.PREF_KEYS.singleVisitor), '0')
 
-  // Simulate cross-tab update & invalid cadence fallback
+  // Simulate cross-tab updates (one StorageEvent per changed key) & invalid cadence fallback
+  const changedKeys = [
+    plugin.PREF_KEYS.zone,
+    plugin.PREF_KEYS.maxVisible,
+    plugin.PREF_KEYS.sizeJitter,
+    plugin.PREF_KEYS.casualVisit,
+    plugin.PREF_KEYS.singleVisitor,
+  ]
   storage.setItem(plugin.PREF_KEYS.zone, 'free')
   storage.setItem(plugin.PREF_KEYS.maxVisible, '1')
   storage.setItem(plugin.PREF_KEYS.sizeJitter, '0')
   storage.setItem(plugin.PREF_KEYS.casualVisit, 'quick')
   storage.setItem(plugin.PREF_KEYS.singleVisitor, '1')
-  for (const l of listeners) l({ key: plugin.PREF_KEYS.zone } as StorageEvent)
+  for (const key of changedKeys) {
+    for (const l of listeners) l({ key } as StorageEvent)
+  }
   assert.equal(store.getSnapshot().zone, 'free')
   assert.equal(store.getSnapshot().maxVisible, 1)
   assert.equal(store.getSnapshot().sizeJitter, false)
@@ -525,7 +535,8 @@ function mountPond(test: TestContext, initialRows: ActivityRow[] = [], initialSt
 
   const hub: CompatibleActivityHub = {
     version: 1,
-    surface: { getSnapshot: () => ({ wide: true, listVisible: false }), subscribe: () => () => {} },
+    surface: { getSnapshot: () => ({ wide: true, popoverOpen: false, dialogOpen: false, listVisible: false }), subscribe: () => () => {} },
+    registerSource: () => () => {},
     feed: {
       getSnapshot: () => feed,
       subscribe: (l) => { feedListeners.add(l); return () => { feedListeners.delete(l) } },
@@ -657,7 +668,7 @@ test('re-enabling soundEnabled via storage event arms gesture unlock without pre
   assert.equal(audioContexts(), 0)
 
   window.localStorage.setItem(plugin.PREF_KEYS.soundEnabled, '1')
-  await act(async () => { window.dispatchEvent(new window.Event('storage')) })
+  await act(async () => { window.dispatchEvent(new window.StorageEvent('storage', { key: plugin.PREF_KEYS.soundEnabled })) })
   assert.equal(audioContexts(), 0, 'cross-tab enable waits for a real user gesture before creating AudioContext')
   assert.deepEqual(listeners(), { pointerdown: 1, keydown: 1 })
   await act(async () => { publish(makeRow('before-gesture')) })
@@ -703,7 +714,7 @@ test('disabling soundEnabled before initial gesture removes armed listeners and 
   assert.deepEqual(listeners(), { pointerdown: 1, keydown: 1 })
 
   window.localStorage.setItem(plugin.PREF_KEYS.soundEnabled, '0')
-  await act(async () => { window.dispatchEvent(new window.Event('storage')) })
+  await act(async () => { window.dispatchEvent(new window.StorageEvent('storage', { key: plugin.PREF_KEYS.soundEnabled })) })
   assert.deepEqual(listeners(), { pointerdown: 0, keydown: 0 })
   window.dispatchEvent(new window.Event('pointerdown'))
   window.dispatchEvent(new window.Event('keydown'))

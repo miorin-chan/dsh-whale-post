@@ -1,5 +1,14 @@
 /** Persistent localStorage preferences and validated local custom-avatar import. */
 
+import {
+  booleanPreferenceCodec,
+  createKeyedPreferencesStore,
+  enumPreferenceCodec,
+  jsonPreferenceCodec,
+  type PreferenceCodec,
+  type StorageEventTargetLike,
+} from '@miorin/dsh-client-preferences/storage'
+
 export type WhaleSkin = 'sticker-whale' | 'whale-girl' | 'custom'
 export type WaterZone = 'margin' | 'free' | 'dock'
 export type MaxVisibleCount = 1 | 2 | 4 | 6 | 8 | 'unlimited'
@@ -153,75 +162,53 @@ export interface PreferencesStore {
   dispose(): void
 }
 
-function readAll(storage: Storage | null): WhalePreferences {
-  if (!storage) return DEFAULT_PREFERENCES
-  const get = (k: string) => { try { return storage.getItem(k) } catch { return null } }
-  const bool = (k: string, fb: boolean) => { const v = get(k); return v === '1' || v === 'true' ? true : v === '0' || v === 'false' ? false : fb }
-  const skin = get(PREF_KEYS.skin)
-  const zone = get(PREF_KEYS.zone)
-  const maxRaw = get(PREF_KEYS.maxVisible)
-  const casualVisitRaw = get(PREF_KEYS.casualVisit)
-  let customImage: CustomImageAsset | null = null
-  const imgRaw = get(PREF_KEYS.customImage)
-  if (imgRaw) try { const parsed: unknown = JSON.parse(imgRaw); if (isValidCustomImageAsset(parsed)) customImage = parsed } catch {}
-  return {
-    skin: skin === 'sticker-whale' || skin === 'whale-girl' || skin === 'custom' ? skin : DEFAULT_PREFERENCES.skin,
-    customImage,
-    zone: zone === 'margin' || zone === 'free' || zone === 'dock' ? zone : DEFAULT_PREFERENCES.zone,
-    dragOverridesZone: bool(PREF_KEYS.dragOverridesZone, DEFAULT_PREFERENCES.dragOverridesZone),
-    maxVisible: maxRaw === '1' ? 1 : maxRaw === '2' ? 2 : maxRaw === '6' ? 6 : maxRaw === '8' ? 8 : maxRaw === 'unlimited' ? 'unlimited' : 4,
-    soundEnabled: bool(PREF_KEYS.soundEnabled, DEFAULT_PREFERENCES.soundEnabled),
-    sizeJitter: bool(PREF_KEYS.sizeJitter, DEFAULT_PREFERENCES.sizeJitter),
-    onlyOtherSessions: bool(PREF_KEYS.onlyOtherSessions, DEFAULT_PREFERENCES.onlyOtherSessions),
-    suppressAutoExpand: bool(PREF_KEYS.suppressAutoExpand, DEFAULT_PREFERENCES.suppressAutoExpand),
-    casualVisit: casualVisitRaw === 'quick' || casualVisitRaw === 'short' || casualVisitRaw === 'medium' || casualVisitRaw === 'off'
-      ? casualVisitRaw
-      : DEFAULT_PREFERENCES.casualVisit,
-    singleVisitor: bool(PREF_KEYS.singleVisitor, DEFAULT_PREFERENCES.singleVisitor),
-  }
+const MAX_VISIBLE_VALUES = new Set<MaxVisibleCount>([1, 2, 4, 6, 8, 'unlimited'])
+
+const maxVisibleCodec: PreferenceCodec<MaxVisibleCount> = {
+  parse(raw) {
+    if (raw === '1') return 1
+    if (raw === '2') return 2
+    if (raw === '6') return 6
+    if (raw === '8') return 8
+    if (raw === 'unlimited') return 'unlimited'
+    return DEFAULT_PREFERENCES.maxVisible
+  },
+  format: value => String(value),
+  validate: value => MAX_VISIBLE_VALUES.has(value),
+  equals: Object.is,
 }
 
+const customImageCodec: PreferenceCodec<CustomImageAsset | null> = {
+  ...jsonPreferenceCodec<CustomImageAsset | null>(
+    raw => (isValidCustomImageAsset(raw) ? raw : null),
+    { removeWhenNull: true },
+  ),
+  validate: value => value === null || isValidCustomImageAsset(value),
+}
+
+const PREF_CODECS = {
+  skin: enumPreferenceCodec(['sticker-whale', 'whale-girl', 'custom'], DEFAULT_PREFERENCES.skin),
+  customImage: customImageCodec,
+  zone: enumPreferenceCodec(['margin', 'free', 'dock'], DEFAULT_PREFERENCES.zone),
+  dragOverridesZone: booleanPreferenceCodec(DEFAULT_PREFERENCES.dragOverridesZone, 'binary'),
+  maxVisible: maxVisibleCodec,
+  soundEnabled: booleanPreferenceCodec(DEFAULT_PREFERENCES.soundEnabled, 'binary'),
+  sizeJitter: booleanPreferenceCodec(DEFAULT_PREFERENCES.sizeJitter, 'binary'),
+  onlyOtherSessions: booleanPreferenceCodec(DEFAULT_PREFERENCES.onlyOtherSessions, 'binary'),
+  suppressAutoExpand: booleanPreferenceCodec(DEFAULT_PREFERENCES.suppressAutoExpand, 'binary'),
+  casualVisit: enumPreferenceCodec(['off', 'quick', 'short', 'medium'], DEFAULT_PREFERENCES.casualVisit),
+  singleVisitor: booleanPreferenceCodec(DEFAULT_PREFERENCES.singleVisitor, 'binary'),
+} as const
+
 export function createPreferencesStore(
-  storage: Storage | null = (() => { try { return typeof localStorage === 'undefined' ? null : localStorage } catch { return null } })(),
-  target: Pick<Window, 'addEventListener' | 'removeEventListener'> | null = typeof window === 'undefined' ? null : window,
+  storage?: Storage | null,
+  target?: StorageEventTargetLike | null,
 ): PreferencesStore {
-  let state = readAll(storage)
-  let disposed = false
-  const listeners = new Set<() => void>()
-  const tracked = new Set<string>(Object.values(PREF_KEYS))
-  const emit = () => { for (const l of [...listeners]) l() }
-
-  const onStorage = (event: Event) => {
-    if (disposed) return
-    const key = (event as StorageEvent).key
-    if (key != null && !tracked.has(key)) return
-    const next = readAll(storage)
-    if (JSON.stringify(state) === JSON.stringify(next)) return
-    state = next
-    emit()
-  }
-  if (typeof target?.addEventListener === 'function') target.addEventListener('storage', onStorage)
-
-  return {
-    getSnapshot: () => state,
-    subscribe: (l) => { if (disposed) return () => {}; listeners.add(l); return () => { listeners.delete(l) } },
-    set(key, value) {
-      if (disposed || (key === 'customImage' && value !== null && !isValidCustomImageAsset(value))) return false
-      const next: WhalePreferences = { ...state, [key]: value }
-      if (JSON.stringify(state) !== JSON.stringify(next)) { state = next; emit() }
-      if (!storage) return false
-      try {
-        const sk = PREF_KEYS[key]
-        if (key === 'customImage') value === null ? storage.removeItem(sk) : storage.setItem(sk, JSON.stringify(value))
-        else storage.setItem(sk, typeof value === 'boolean' ? (value ? '1' : '0') : String(value))
-        return true
-      } catch { return false }
-    },
-    dispose() {
-      if (disposed) return
-      disposed = true
-      if (typeof target?.removeEventListener === 'function') target.removeEventListener('storage', onStorage)
-      listeners.clear()
-    },
-  }
+  return createKeyedPreferencesStore<{ [K in PreferenceKey]: WhalePreferences[K] }>({
+    keys: PREF_KEYS,
+    codecs: PREF_CODECS,
+    storage,
+    target,
+    onWriteFailure: 'temporary',
+  })
 }
