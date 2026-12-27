@@ -935,7 +935,7 @@ test('hidden backlog, FIFO cap, dismissal, keyboard focus and stale clicks survi
   await act(async () => { buttons()[0].click() })
   assert.equal(activations[0][3], replacement.item)
   await act(async () => { activations[0][2].focusFallback!() })
-  assert.equal(document.activeElement, buttons()[1])
+  assert.ok(document.activeElement === buttons()[1])
   await act(async () => { publish(rows[0], makeRow('b', { receipt: 'error', interactive: false }), rows[2]) })
   assert.ok(container.querySelector('[data-whale-key="approvals:b"][data-phase="feedback-reject"]'))
 })
