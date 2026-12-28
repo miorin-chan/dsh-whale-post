@@ -1339,6 +1339,23 @@ test('overlay CSS separates smooth hover/focus lift from floating animation, gua
   assert.equal(container.querySelectorAll('.dwp-hover-layer').length, 2, 'above-water and submerged bodies share the hover layer')
 })
 
+test('the dialog halo lights up behind the whale, leaving the waterline in front, and fades on close', async test => {
+  const { container, render, connect, publish } = mountPond(test, [makeRow('halo')])
+  await render(null)
+  await connect()
+  const layer = (name: string) => window.getComputedStyle(container.querySelector(`.dwp-btn > .dwp-${name}`)!)
+
+  await act(async () => { publish(makeRow('halo', { active: true })) })
+  const halo = layer('active-halo')
+  assert.equal(halo.opacity, '1')
+  assert.equal(halo.zIndex, layer('water-back').zIndex, 'the halo stays on the back water layer')
+  const body = Number(layer('clip').zIndex)
+  assert.ok(Number(halo.zIndex) < body && body < Number(layer('water-front').zIndex))
+
+  await act(async () => { publish(makeRow('halo')) })
+  assert.equal(layer('active-halo').opacity, '0')
+})
+
 test('casual visitor lifecycle schedules random visits, enforces click guard, differentiates unpetted vs petted dive, and respects request cap & Inbox Zero', async test => {
   test.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 })
   const sounds: SoundCue[] = []

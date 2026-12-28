@@ -141,7 +141,7 @@ ${POPUP_OPEN} { z-index: 4; }
 .dwp-sub-tint { position: absolute; inset: 0; background: radial-gradient(ellipse 34px 13px at 39px 62px, var(--dwp-sub-tint) 0%, transparent 100%); }
 
 .dwp-active-halo {
-  position: absolute; left: 50%; top: 47px; width: 88px; height: 28px; margin-left: -44px; border-radius: 50%; z-index: 5;
+  position: absolute; left: 50%; top: 47px; width: 88px; height: 28px; margin-left: -44px; border-radius: 50%; z-index: 1;
   border: 1.8px solid var(--dwp-brand); box-shadow: 0 0 0 3px color-mix(in srgb, var(--dwp-brand) 16%, transparent);
   pointer-events: none; opacity: 0; transform: scale(0.84);
   transition: opacity 200ms ease, transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
