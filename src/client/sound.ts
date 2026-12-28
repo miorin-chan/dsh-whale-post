@@ -64,58 +64,120 @@ export function createSoundEngine(options: {
   let unlocked = false
   let disposed = false
   let lastEmergeAt = -Infinity
+  let resuming: Promise<void> | null = null
+  let resumeBlocked = false
+  let pendingCue: { readonly cue: SoundCue; readonly at: number } | null = null
 
-  const ensure = (mayStart: boolean): AudioContextLike | null => {
+  const schedule = (audio: AudioContextLike, cue: SoundCue): void => {
+    try {
+      for (const [offset, startHz, endHz, dur, peak] of CUES[cue]) {
+        const start = audio.currentTime + offset
+        const osc = audio.createOscillator()
+        const filter = audio.createBiquadFilter()
+        const gain = audio.createGain()
+        osc.type = 'sine'
+        osc.frequency.setValueAtTime(startHz, start)
+        osc.frequency.exponentialRampToValueAtTime(Math.max(40, endHz), start + dur)
+        filter.type = 'lowpass'
+        filter.frequency.setValueAtTime(2400, start)
+        filter.Q.setValueAtTime(1.2, start)
+        gain.gain.setValueAtTime(0.0001, start)
+        gain.gain.linearRampToValueAtTime(peak, start + Math.min(0.012, dur * 0.25))
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + dur)
+        osc.connect(filter)
+        filter.connect(gain)
+        gain.connect(audio.destination)
+        osc.start(start)
+        osc.stop(start + dur + 0.015)
+      }
+    } catch {}
+  }
+
+  const requestResume = (audio: AudioContextLike): void => {
+    if (resuming || audio.state === 'running') return
+    let result: Promise<void> | void
+    try {
+      result = audio.resume()
+    } catch {
+      resumeBlocked = true
+      pendingCue = null
+      return
+    }
+    if (audio.state === 'running') {
+      resumeBlocked = false
+      const next = pendingCue
+      pendingCue = null
+      if (next && now() - next.at <= 250) schedule(audio, next.cue)
+      return
+    }
+    const current = Promise.resolve(result).then(() => {
+      if (resuming === current) resuming = null
+      if (disposed || ctx !== audio) return
+      if (audio.state === 'running') {
+        resumeBlocked = false
+        const next = pendingCue
+        pendingCue = null
+        if (next && now() - next.at <= 250) schedule(audio, next.cue)
+      } else {
+        resumeBlocked = true
+        pendingCue = null
+      }
+    }, () => {
+      if (resuming === current) resuming = null
+      if (disposed || ctx !== audio) return
+      resumeBlocked = true
+      pendingCue = null
+    })
+    resuming = current
+  }
+
+  const ensure = (mayStart: boolean, resume = mayStart): AudioContextLike | null => {
     if (disposed) return null
     if (!ctx && (mayStart || unlocked)) ctx = createCtx()
     if (!ctx) return null
-    if (ctx.state === 'suspended' && mayStart) {
-      try { void Promise.resolve(ctx.resume()).catch(() => {}) } catch {}
-    }
+    if (resume && ctx.state === 'suspended' && mayStart) requestResume(ctx)
     return ctx
   }
 
   return {
     needsUnlock: () => !activation && !unlocked,
-    unlock() { if (!disposed && !activation) { unlocked = true; ensure(true) } },
+    unlock() {
+      if (disposed || activation) return
+      resumeBlocked = false
+      unlocked = true
+      ensure(true)
+    },
     play(cue, enabled) {
       if (disposed || (cue !== 'preview' && (!enabled || isHidden()))) return
-      const mayStart = activation?.hasBeenActive
-        || cue === 'tap' || cue === 'preview' || cue === 'pet' || cue === 'pat' || cue === 'happy-dive'
+      const isGestureCue = cue === 'tap' || cue === 'preview' || cue === 'pet' || cue === 'pat' || cue === 'happy-dive'
+      if (isGestureCue) resumeBlocked = false
+      const mayStart = Boolean((activation?.hasBeenActive && !resumeBlocked) || isGestureCue)
       if (mayStart) unlocked = true
-      const audio = ensure(mayStart)
-      if (!audio || (!mayStart && audio.state === 'suspended')) return
+      const audio = ensure(mayStart, false)
+      if (!audio) return
+      if (audio.state !== 'running') {
+        if (!mayStart) return
+        if (cue === 'emerge') {
+          const ts = now()
+          if (ts - lastEmergeAt < 350) return
+          lastEmergeAt = ts
+        }
+        pendingCue = { cue, at: now() }
+        if (!resuming) requestResume(audio)
+        return
+      }
       if (cue === 'emerge') {
         const ts = now()
         if (ts - lastEmergeAt < 350) return
         lastEmergeAt = ts
       }
-      try {
-        for (const [offset, startHz, endHz, dur, peak] of CUES[cue]) {
-          const start = audio.currentTime + offset
-          const osc = audio.createOscillator()
-          const filter = audio.createBiquadFilter()
-          const gain = audio.createGain()
-          osc.type = 'sine'
-          osc.frequency.setValueAtTime(startHz, start)
-          osc.frequency.exponentialRampToValueAtTime(Math.max(40, endHz), start + dur)
-          filter.type = 'lowpass'
-          filter.frequency.setValueAtTime(2400, start)
-          filter.Q.setValueAtTime(1.2, start)
-          gain.gain.setValueAtTime(0.0001, start)
-          gain.gain.linearRampToValueAtTime(peak, start + Math.min(0.012, dur * 0.25))
-          gain.gain.exponentialRampToValueAtTime(0.0001, start + dur)
-          osc.connect(filter)
-          filter.connect(gain)
-          gain.connect(audio.destination)
-          osc.start(start)
-          osc.stop(start + dur + 0.015)
-        }
-      } catch {}
+      schedule(audio, cue)
     },
     dispose() {
       if (disposed) return
       disposed = true
+      pendingCue = null
+      resuming = null
       const current = ctx
       ctx = null
       if (current) try { void Promise.resolve(current.close()).catch(() => {}) } catch {}

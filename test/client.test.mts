@@ -511,6 +511,101 @@ test('sound engine unlocks lazily, throttles emerge, respects mute/hidden, and d
   assert.equal(closed, true)
 })
 
+test('sound engine gates rejected Chromium resume until a gesture and drops stale async pending cues', async t => {
+  const prevWindow = Object.getOwnPropertyDescriptor(globalThis, 'window')
+  const prevNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
+  Object.defineProperty(globalThis, 'window', { value: {}, configurable: true, writable: true })
+  Object.defineProperty(globalThis, 'navigator', {
+    value: { userActivation: { hasBeenActive: true } },
+    configurable: true,
+    writable: true,
+  })
+  t.after(() => {
+    if (prevWindow !== undefined) Object.defineProperty(globalThis, 'window', prevWindow)
+    else Reflect.deleteProperty(globalThis, 'window')
+    if (prevNavigator !== undefined) Object.defineProperty(globalThis, 'navigator', prevNavigator)
+    else Reflect.deleteProperty(globalThis, 'navigator')
+  })
+
+  // Case 1: rejected resume blocks repeated non-gesture cues until a gesture succeeds.
+  let clock = 1000
+  const played: number[] = []
+  let resumeAttempts = 0
+  let allowResume = false
+  const blockedCtx = audioContext(hz => { played.push(hz) })
+  blockedCtx.resume = () => {
+    resumeAttempts += 1
+    if (!allowResume) return Promise.reject(new Error('NotAllowedError'))
+    return Promise.resolve().then(() => { blockedCtx.state = 'running' })
+  }
+  const blockedEngine = plugin.createSoundEngine({
+    now: () => clock,
+    isDocumentHidden: () => false,
+    createContext: () => blockedCtx,
+  })
+  blockedEngine.play('emerge', true)
+  await Promise.resolve()
+  await Promise.resolve()
+  clock = 3000
+  blockedEngine.play('emerge', true)
+  await Promise.resolve()
+  clock = 5000
+  blockedEngine.play('emerge', true)
+  await Promise.resolve()
+  assert.equal(resumeAttempts, 1)
+  assert.deepEqual(played, [])
+
+  allowResume = true
+  clock = 6000
+  blockedEngine.play('tap', true)
+  await Promise.resolve()
+  await Promise.resolve()
+  assert.equal(resumeAttempts, 2)
+  assert.deepEqual(played, [620])
+  blockedEngine.dispose()
+
+  // Case 2: async resume resolving within 50 ms plays the single pending cue.
+  let fastClock = 1000
+  const fastPlayed: number[] = []
+  const fastDeferred = Promise.withResolvers<void>()
+  const fastCtx = audioContext(hz => { fastPlayed.push(hz) })
+  fastCtx.resume = () => fastDeferred.promise
+  const fastEngine = plugin.createSoundEngine({
+    now: () => fastClock,
+    isDocumentHidden: () => false,
+    createContext: () => fastCtx,
+  })
+  fastEngine.play('emerge', true)
+  assert.deepEqual(fastPlayed, [])
+  fastClock = 1050
+  fastCtx.state = 'running'
+  fastDeferred.resolve()
+  await fastDeferred.promise
+  await Promise.resolve()
+  assert.deepEqual(fastPlayed, [480])
+  fastEngine.dispose()
+
+  // Case 3: async resume resolving after 500 ms drops the stale cue.
+  let slowClock = 1000
+  const slowPlayed: number[] = []
+  const slowDeferred = Promise.withResolvers<void>()
+  const slowCtx = audioContext(hz => { slowPlayed.push(hz) })
+  slowCtx.resume = () => slowDeferred.promise
+  const slowEngine = plugin.createSoundEngine({
+    now: () => slowClock,
+    isDocumentHidden: () => false,
+    createContext: () => slowCtx,
+  })
+  slowEngine.play('emerge', true)
+  slowClock = 1500
+  slowCtx.state = 'running'
+  slowDeferred.resolve()
+  await slowDeferred.promise
+  await Promise.resolve()
+  assert.deepEqual(slowPlayed, [])
+  slowEngine.dispose()
+})
+
 function mountPond(
   test: TestContext,
   initialRows: ActivityRow[] = [],
