@@ -2,6 +2,11 @@
 
 All notable changes to `@miorin/dsh-whale-post` are documented in this file.
 
+## 0.1.3 — 2026-12-28
+
+- Keep the active dialog’s halo behind the whale.
+- Prevent a burst of delayed chimes when the browser resumes audio.
+
 ## 0.1.2 — 2026-12-26
 
 - The first click after opening DSH no longer pauses the page while the audio device opens.
