@@ -2048,6 +2048,44 @@ test('only whale-girl mounts eye patches, blinks via DOM attribute with zero Rea
   assert.equal(box()!.getAttribute('data-eye'), 'happy', 'happy squint stays held through dive')
 })
 
+test('whale size previews locally, then commits the selected percentage at both ends and the midpoint', async test => {
+  const key = plugin.PREF_KEYS.sizePercent
+  const { container, render, connect, commits } = mountPond(test, [makeRow('size')], {
+    [key]: '300', [plugin.PREF_KEYS.zone]: 'dock',
+  })
+  await render(null)
+  await connect()
+  const slider = container.querySelector<HTMLInputElement>('[data-dsh-whale-size] input[type="range"]')!
+  const center = (Number(slider.min) + Number(slider.max)) / 2
+  assert.equal(slider.valueAsNumber, center, 'invalid stored size falls back to the center')
+  assert.equal(slider.getAttribute('aria-valuetext'), '100%')
+  const drag = (value: number) => act(async () => {
+    slider.valueAsNumber = value
+    slider.dispatchEvent(new window.Event('input', { bubbles: true }))
+  })
+  const before = commits()
+  await drag(center + 1)
+  await drag(center - 1)
+  assert.equal(commits(), before, 'dragging does not render the pond')
+  assert.equal(window.localStorage.getItem(key), '300', 'dragging does not write preferences')
+  await drag(center) // Returning to the start may not fire change. The next tab's update must still show.
+  await act(async () => {
+    window.localStorage.setItem(key, '150')
+    window.dispatchEvent(new window.StorageEvent('storage', { key }))
+  })
+  assert.equal(slider.getAttribute('aria-valuetext'), '150%')
+  for (const [position, percent] of [[Number(slider.min), 50], [Number(slider.max), 200], [center, 100]] as const) {
+    await drag(position)
+    assert.equal(slider.getAttribute('aria-valuetext'), `${percent}%`)
+    await act(async () => { slider.dispatchEvent(new window.Event('change', { bubbles: true })) })
+    assert.equal(window.localStorage.getItem(key), String(percent))
+    const button = container.querySelector<HTMLElement>('.dwp-btn')!
+    assert.equal(Number(button.style.getPropertyValue('--dwp-scale') || 1), percent / 100)
+    const x = parseFloat(container.querySelector<HTMLElement>('.dwp-whale')!.style.left)
+    assert.ok(x + 39 * percent / 100 <= window.innerWidth, 'the docked whale fits at the right edge')
+  }
+})
+
 test('sizeJitter rolls independent ±18% scale and ±20% repulsion spacing, and toggles --dwp-scale on .dwp-btn only', async test => {
   // Default off stays at exact scale 1 & spacing 1; enabling rolls scale and spacing independently
   let queue: number[] = []
@@ -2384,7 +2422,7 @@ test('phrase fan radiates from the head, leans inward at side edges, and mirrors
   assert.ok(place(phraseFan(4, open, 1, viewport), open).every(p => p.y < open.y - 30))
 
   // Every reachable whale spot (drag pad 30px) and size keeps all bubbles on screen, apart, and in left-to-right order
-  for (const scale of [0.82, 1, 1.18]) {
+  for (const scale of [0.41, 0.5, 0.82, 1, 1.18, 2, 2.36]) {
     for (const x of [30, 60, 600, 1140, 1170]) {
       for (const y of [30, 94, 128, 400, 770]) {
         for (const n of [1, 2, 3, 4]) {

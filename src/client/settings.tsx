@@ -15,7 +15,7 @@ import type { HubBridge } from './hub-client.js'
 import { NS, type LabelKey } from './locale.js'
 import {
   prepareCustomImage, type CasualVisitCadence, type CustomImageError, type MaxVisibleCount, type PreferenceKey,
-  type PreferencesStore, type WaterZone, type WhaleSkin,
+  type PreferencesStore, type WaterZone, WHALE_SIZES, type WhaleSize, type WhaleSkin,
 } from './preferences.js'
 import type { SoundEngine } from './sound.js'
 import { SETTINGS_EXTRA_STYLES } from './styles.js'
@@ -45,6 +45,30 @@ const SINGLE_VISITOR_SWITCH = {
 } as const
 
 type ToggleSpec = (typeof SIMPLE_SWITCHES)[number] | typeof DRAG_OVERRIDE_SWITCH | typeof SINGLE_VISITOR_SWITCH
+
+function SizeSlider({ label, value, save }: { label: string; value: WhaleSize; save: (size: WhaleSize) => void }) {
+  const [draft, setDraft] = useState<WhaleSize>()
+  const size = draft ?? value
+  return (
+    <div className="dwp-size">
+      <input type="range" min={0} max={WHALE_SIZES.length - 1} value={WHALE_SIZES.indexOf(size)}
+        aria-label={label} aria-valuetext={`${size}%`}
+        onInput={e => {
+          const next = WHALE_SIZES[e.currentTarget.valueAsNumber]
+          setDraft(next === value ? undefined : next)
+        }}
+        ref={input => {
+          // Native change fires on release or a keyboard step. React onChange fires throughout the drag.
+          if (input) input.onchange = () => {
+            save(WHALE_SIZES[input.valueAsNumber]!)
+            setDraft(undefined)
+          }
+        }}
+      />
+      <output>{size}%</output>
+    </div>
+  )
+}
 
 export function WhaleSettings({ t, bridge, store, sound, visitorSignal }: PropsLocale<typeof NS> & {
   readonly bridge: HubBridge
@@ -163,6 +187,16 @@ export function WhaleSettings({ t, bridge, store, sound, visitorSignal }: PropsL
             ]}
           />
         }
+      />
+
+      <KnobRow
+        data-dsh-whale-size=""
+        icon={<IconFullscreenOutlineMedium size={16} />}
+        title={t('sizePercent')}
+        description={t('sizeHint')}
+        wrap="wide"
+        feedback={failedKey === 'sizePercent' ? { text: t('saveFailed'), tone: 'alert' } : undefined}
+        control={<SizeSlider label={t('sizePercent')} value={prefs.sizePercent} save={size => save('sizePercent', size)} />}
       />
 
       <KnobRow

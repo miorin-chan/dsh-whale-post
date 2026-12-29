@@ -42,7 +42,7 @@
   「自由水面」模式不避让会话面板；`dragOverridesZone` 默认关闭（手动拖放仍服从当前水域与面板让位），
   开启后手动拖放的小鲸鱼在视口边界内保持原位，不受水域切换或面板避让影响。
 - **偏好与自定义形象存储**：使用浏览器 `localStorage` 键
-  `dsh.whale-post.{skin,custom-image,zone,drag-overrides-zone,max-visible,sound-enabled,size-jitter,only-other-sessions,suppress-auto-expand,casual-visit,single-visitor}.v1`，
+  `dsh.whale-post.{skin,size-percent,custom-image,zone,drag-overrides-zone,max-visible,sound-enabled,size-jitter,only-other-sessions,suppress-auto-expand,casual-visit,single-visitor}.v1`，
   跨标签监听 `storage` 事件。
   导入本机图片时校验白名单 MIME、文件大小与 SVG 安全规则（拒绝脚本与事件属性），保留动图 GIF 原帧，
   按需缩放静态大图，不上传网络。

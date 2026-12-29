@@ -249,6 +249,7 @@ function WhaleBadgeOverlay({ item, phase, facing }: { readonly item: ActivityIte
 
 interface WhalePopupArgs<T extends WhaleEntity = WhaleEntity> {
   readonly whale: T
+  readonly scale: number
   readonly headRise: number
   readonly bubbleStyle: CSSProperties
   readonly active: boolean
@@ -276,14 +277,14 @@ const WHALE_POPUPS: {
       </div>
     )
   },
-  visitor({ whale, headRise, bubbleStyle, active, viewport, phrasesService, lifecycle, t }) {
+  visitor({ whale, scale, headRise, bubbleStyle, active, viewport, phrasesService, lifecycle, t }) {
     if (phrasesService) {
       return (
         <PhraseThoughtBubbles
           service={phrasesService}
           active={active}
           slot={whale.slot}
-          scale={whale.scale}
+          scale={scale}
           viewport={viewport}
           onApplied={() => lifecycle.tapWhale(whale.key)}
           t={t}
@@ -647,7 +648,8 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, phrasesService, t, onActiv
   const visitorInteracted = isVisitor && (whale.petCount + whale.patCount) > 0
   const reqItem = whale.kind === 'request' ? whale.row.item : null
   const peekShift = Math.max(0, 140 - whale.slot.x) - Math.max(0, (whale.slot.x + 140) - geom.width)
-  const scaleDelta = whale.scale - 1
+  const scale = whale.scale * (prefs.sizePercent / 100)
+  const scaleDelta = scale - 1
   const headRise = Math.round(scaleDelta * 56)
   const footDrop = Math.round(scaleDelta * 18)
   const sideExpand = Math.round(scaleDelta * 33)
@@ -735,7 +737,7 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, phrasesService, t, onActiv
         ref={el => registerButton(whale.key, el)}
         type="button"
         className="dwp-btn"
-        style={whale.scale !== 1 ? { ['--dwp-scale' as string]: String(whale.scale) } : undefined}
+        style={scale !== 1 ? { ['--dwp-scale' as string]: String(scale) } : undefined}
         aria-label={ariaLabel}
         aria-haspopup={reqItem?.ariaHasPopup}
         aria-expanded={reqItem?.ariaHasPopup ? reqItem.active === true : undefined}
@@ -891,7 +893,7 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, phrasesService, t, onActiv
         </svg>
       </button>
 
-      {renderWhalePopup({ whale, headRise, bubbleStyle, active: hovered || focused, viewport: geom, phrasesService, lifecycle, t })}
+      {renderWhalePopup({ whale, scale, headRise, bubbleStyle, active: hovered || focused, viewport: geom, phrasesService, lifecycle, t })}
 
       {!isVisitor && (
         <button
@@ -1034,7 +1036,7 @@ export function PondOverlay({ ctx, bridge, phrasesBridge, prefsStore, pondStorag
         layoutDirty = false
         return layout
       }
-      const next = measurePondGeometry()
+      const next = measurePondGeometry(document, prefsStore.getSnapshot().sizePercent)
       const changed = !sameGeometry(layout, next) || (layoutObscured && !obscured)
       layout = next
       layoutObscured = obscured
@@ -1063,7 +1065,7 @@ export function PondOverlay({ ctx, bridge, phrasesBridge, prefsStore, pondStorag
       queued = false
       if (!active || bridge.connection.getSnapshot().hub !== hub) return
       const prefs = prefsStore.getSnapshot()
-      if (layoutDirty || !layout) applyLayout()
+      if (layoutDirty || layout?.sizePercent !== prefs.sizePercent) applyLayout()
       // A session switch and its pending requests can arrive in either order in one turn.
       currentSessionId = readFilterSession()
       mainSessionId = readMainSession()

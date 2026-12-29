@@ -49,7 +49,7 @@ const AXES: readonly number[] = [0, 180].flatMap(base => LEANS.map(lean => base 
  */
 export function phraseFan(count: number, slot: FanPoint, scale: number, viewport: { readonly width: number; readonly height: number }): PhraseFan {
   // The sprite scales around its waterline, 23px below the slot center and 27px below the head center.
-  const centerY = Math.round(23 - 27 * scale)
+  const centerY = Math.max(30 - slot.y, Math.round(23 - 27 * scale))
   const fits = (angle: number, radius: number): boolean => {
     const p = fanPoint(angle, radius)
     const x = slot.x + p.x
@@ -57,7 +57,9 @@ export function phraseFan(count: number, slot: FanPoint, scale: number, viewport
     return x - BUBBLE_HALF >= SIDE_CLEARANCE && x + BUBBLE_HALF <= viewport.width - SIDE_CLEARANCE
       && y - BUBBLE_HALF >= TOP_CLEARANCE && y + BUBBLE_HALF <= viewport.height - SIDE_CLEARANCE
   }
-  const rings = RINGS.map(ring => ({ step: ring.step, radius: Math.round(ring.radius + (scale - 1) * 40) }))
+  // The buttons stay full size even on the smallest whale.
+  const extraRadius = Math.max(-10, Math.round((scale - 1) * 40))
+  const rings = RINGS.map(ring => ({ step: ring.step, radius: ring.radius + extraRadius }))
   for (const { step, radius } of rings) {
     const axis = AXES.find(candidate => spread(count, candidate, step).every(angle => fits(angle, radius)))
     if (axis === undefined) continue

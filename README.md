@@ -19,6 +19,9 @@ Open the **Whale post** detail page in **Plugins** to customize:
 
 - **Character**: switch between two built-in original 3× transparent sprites (**Whale girl** by default,
   or **Paper whale**), or switch to **Custom** to import a local PNG, WebP, GIF, or SVG stored solely in your browser.
+- Drag **Whale size** from `50%` to `200%` and release to save.
+  The center restores the default `100%`.
+  **Subtle size variation** applies to each whale relative to this setting.
 - **Water zone** and **Manual placement overrides zone** (off by default):
   **Margin** (empty strips beside the conversation, avoiding an open session panel,
   default), **Free** (anywhere safe on screen, without avoiding the session panel),

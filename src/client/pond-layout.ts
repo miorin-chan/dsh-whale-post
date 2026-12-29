@@ -1,6 +1,6 @@
 /** Safe water-zone geometry, spacing-aware random slot allocation, drag bounds, and swim-back math. */
 
-import type { MaxVisibleCount, WaterZone } from './preferences.js'
+import type { MaxVisibleCount, WaterZone, WhaleSize } from './preferences.js'
 
 export interface Point { readonly x: number; readonly y: number }
 export interface WhaleAnchor extends Point { readonly spacing?: number }
@@ -9,6 +9,7 @@ export interface Box { readonly left: number; readonly top: number; readonly rig
 export interface PondGeometry {
   readonly width: number
   readonly height: number
+  readonly sizePercent?: WhaleSize
   readonly safeLeft: number
   readonly safeRight: number
   readonly safeTop: number
@@ -198,7 +199,7 @@ export function insideObstacle(p: Point, box: Box | undefined): boolean {
 const insideAnyObstacle = (p: Point, obstacles: readonly Box[]): boolean =>
   obstacles.some(box => insideObstacle(p, box))
 
-export function measurePondGeometry(doc: Document | null = typeof document === 'undefined' ? null : document): PondGeometry {
+export function measurePondGeometry(doc: Document | null = typeof document === 'undefined' ? null : document, sizePercent: WhaleSize = 100): PondGeometry {
   const width = doc?.defaultView?.innerWidth ?? 1280
   const height = doc?.defaultView?.innerHeight ?? 800
   const narrow = width < NARROW_VIEWPORT_PX
@@ -273,13 +274,16 @@ export function measurePondGeometry(doc: Document | null = typeof document === '
   const fallbackLeft = Math.round(left + (mainW - colW) / 2)
   const contentLeft = !narrow && measuredFlow ? clamp(Math.round(measuredFlow.left), left, right) : fallbackLeft
   const contentRight = !narrow && measuredFlow ? clamp(Math.round(measuredFlow.right), contentLeft, right) : fallbackLeft + colW
-  const safeTop = 56 + WHALE_HALF_H
-  const safeLeft = Math.min(right - WHALE_HALF_W, left + WHALE_HALF_W)
+  // Scaling around the waterline adds more height above the whale than below it.
+  const growth = Math.max(0, sizePercent / 100 - 1)
+  const halfWidth = Math.round(WHALE_HALF_W * (1 + growth))
+  const safeTop = 56 + WHALE_HALF_H + Math.round(56 * growth)
+  const safeLeft = Math.min(right - halfWidth, left + halfWidth)
   return {
-    width, height, narrow, contentLeft, contentRight, safeTop,
+    width, height, sizePercent, narrow, contentLeft, contentRight, safeTop,
     safeLeft,
-    safeRight: Math.max(safeLeft + 20, right - WHALE_HALF_W),
-    safeBottom: Math.max(safeTop + 20, bottom - WHALE_HALF_H),
+    safeRight: Math.max(safeLeft + 20, right - halfWidth),
+    safeBottom: Math.max(safeTop + 20, bottom - WHALE_HALF_H - Math.round(18 * growth)),
     ...(obstacle ? { obstacle } : {}),
     ...(asideObstacle ? { asideObstacle } : {}),
   }
@@ -307,12 +311,13 @@ export function toSlot(x: number, y: number, g: PondGeometry, free = false): Wha
 
 /** Full-viewport bounds while the user is actively dragging (no internal invisible walls). */
 export function dragBounds(g: PondGeometry): Box {
-  const padX = Math.min(DRAG_EDGE_PAD, Math.floor(g.width / 4))
-  const padY = Math.min(DRAG_EDGE_PAD, Math.floor(g.height / 4))
+  const growth = Math.max(0, (g.sizePercent ?? 100) / 100 - 1)
+  const padX = Math.min(DRAG_EDGE_PAD + Math.round(40 * growth), Math.floor(g.width / 4))
+  const padY = Math.min(DRAG_EDGE_PAD + Math.round(18 * growth), Math.floor(g.height / 4))
   return {
     left: padX,
     right: Math.max(padX, g.width - padX),
-    top: padY,
+    top: Math.min(DRAG_EDGE_PAD + Math.round(56 * growth), Math.floor(g.height / 4)),
     bottom: Math.max(padY, g.height - padY),
   }
 }

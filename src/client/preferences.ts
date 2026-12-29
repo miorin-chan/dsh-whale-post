@@ -10,6 +10,8 @@ import {
 } from '@miorin/dsh-client-preferences/storage'
 
 export type WhaleSkin = 'sticker-whale' | 'whale-girl' | 'custom'
+export const WHALE_SIZES = [50, 55, 60, 65, 70, 75, 80, 85, 90, 95, 100, 110, 120, 130, 140, 150, 160, 170, 180, 190, 200] as const
+export type WhaleSize = typeof WHALE_SIZES[number]
 export type WaterZone = 'margin' | 'free' | 'dock'
 export type MaxVisibleCount = 1 | 2 | 4 | 6 | 8 | 'unlimited'
 export type CasualVisitCadence = 'off' | 'quick' | 'short' | 'medium'
@@ -24,6 +26,7 @@ export const CASUAL_VISIT_RANGES_MS: Record<ActiveCasualVisitCadence, readonly [
 
 export interface WhalePreferences {
   readonly skin: WhaleSkin
+  readonly sizePercent: WhaleSize
   readonly customImage: CustomImageAsset | null
   readonly zone: WaterZone
   readonly dragOverridesZone: boolean
@@ -42,6 +45,7 @@ export type CustomImageResult = { readonly ok: true; readonly asset: CustomImage
 
 export const PREF_KEYS: Record<PreferenceKey, string> = {
   skin: 'dsh.whale-post.skin.v1',
+  sizePercent: 'dsh.whale-post.size-percent.v1',
   customImage: 'dsh.whale-post.custom-image.v1',
   zone: 'dsh.whale-post.zone.v1',
   dragOverridesZone: 'dsh.whale-post.drag-overrides-zone.v1',
@@ -56,6 +60,7 @@ export const PREF_KEYS: Record<PreferenceKey, string> = {
 
 export const DEFAULT_PREFERENCES: WhalePreferences = {
   skin: 'whale-girl',
+  sizePercent: 100,
   customImage: null,
   zone: 'margin',
   dragOverridesZone: false,
@@ -188,6 +193,7 @@ const customImageCodec: PreferenceCodec<CustomImageAsset | null> = {
 
 const PREF_CODECS = {
   skin: enumPreferenceCodec(['sticker-whale', 'whale-girl', 'custom'], DEFAULT_PREFERENCES.skin),
+  sizePercent: jsonPreferenceCodec(raw => WHALE_SIZES.find(size => size === raw) ?? DEFAULT_PREFERENCES.sizePercent),
   customImage: customImageCodec,
   zone: enumPreferenceCodec(['margin', 'free', 'dock'], DEFAULT_PREFERENCES.zone),
   dragOverridesZone: booleanPreferenceCodec(DEFAULT_PREFERENCES.dragOverridesZone, 'binary'),

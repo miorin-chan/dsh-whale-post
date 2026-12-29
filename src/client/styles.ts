@@ -84,7 +84,7 @@ body[data-ds-dark-theme] .dwp-layer {
 
 .dwp-whale {
   position: fixed; width: 78px; height: 74px; margin: -37px 0 0 -39px;
-  pointer-events: auto; user-select: none; -webkit-user-select: none; touch-action: none; -webkit-app-region: no-drag;
+  pointer-events: none; user-select: none; -webkit-user-select: none; touch-action: none; -webkit-app-region: no-drag;
   transition: left 220ms cubic-bezier(0.22, 1, 0.36, 1), top 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .dwp-whale[data-dragging="true"], .dwp-whale[data-coasting="true"], .dwp-whale[data-swimming="true"] { transition: none; will-change: transform; }
@@ -101,7 +101,7 @@ ${POPUP_OPEN} { z-index: 4; }
 /* Never consume --fade from dsh-interaction-ui so the whale artwork stays unclipped */
 .dwp-btn {
   position: relative; display: block; width: 78px; height: 74px; padding: 0; margin: 0;
-  border: 0; background: transparent; cursor: pointer; outline: none; overflow: visible;
+  border: 0; background: transparent; cursor: pointer; outline: none; overflow: visible; pointer-events: auto;
   transform: scale(var(--dwp-scale, 1)); transform-origin: 39px 60px;
   transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
   mask-image: none !important; -webkit-mask-image: none !important;
@@ -420,6 +420,9 @@ body[data-ds-dark-theme] .dwp-phrase-bubble {
 const UNLIMITED_TAB = '[data-knobs-scope="@miorin/dsh-whale-post"] [data-dsh-whale-max] [role="tab"][id$="-unlimited"]'
 
 export const SETTINGS_EXTRA_STYLES = `
+[data-dsh-whale-size] .dwp-size { display: flex; align-items: center; gap: 8px; width: min(220px, 60cqw); }
+[data-dsh-whale-size] input { flex: 1; min-width: 0; margin: 0; height: 28px; accent-color: var(--dsw-alias-state-business-primary); }
+[data-dsh-whale-size] output { width: 5ch; text-align: end; font-variant-numeric: tabular-nums; color: var(--dsw-alias-label-secondary); }
 [data-knobs-scope="@miorin/dsh-whale-post"] .dwp-inline-controls { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 [data-knobs-scope="@miorin/dsh-whale-post"] .dwp-custom-strip { margin-top: 8px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 [data-knobs-scope="@miorin/dsh-whale-post"] .dwp-custom-thumb { width: 28px; height: 28px; border-radius: 7px; object-fit: contain; border: 0.5px solid var(--dsw-alias-border-l2, rgba(15, 23, 42, 0.14)); background: var(--dsw-alias-bg-layer-2, rgba(15, 23, 42, 0.04)); padding: 2px; box-sizing: border-box; flex: 0 0 auto; }
