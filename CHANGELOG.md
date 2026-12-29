@@ -2,6 +2,12 @@
 
 All notable changes to `@miorin/dsh-whale-post` are documented in this file.
 
+## 0.1.4 — 2026-12-29
+
+- Add full-window showcase scene for organization profile.
+- Adjust whale size with a centered slider.
+- Drop per-repo corner-shape test covered by check-client.
+
 ## 0.1.3 — 2026-12-28
 
 - Keep the active dialog’s halo behind the whale.
