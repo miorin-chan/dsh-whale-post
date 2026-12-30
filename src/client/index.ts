@@ -16,11 +16,13 @@ import { createSoundEngine } from './sound.js'
 import { PondOverlay } from './view.js'
 import { createVisitorSignal } from './whale-lifecycle.js'
 
-export const inject = ['locale', 'slots', 'layout', 'sessions']
+export const inject = ['locale', 'slots', 'layout', 'sessions'] satisfies (keyof Context)[]
+
+type PluginContext = Pick<Context, (typeof inject)[number] | 'effect' | 'inject'>
 
 const OVERLAY_SLOT = 'shell.overlay'
 
-export function apply(ctx: Context): void {
+export function apply(ctx: PluginContext): void {
   ctx.effect(() => ctx.locale.register(NS, LABELS), `${NS}: locale`)
 
   const prefs = createPreferencesStore()
@@ -52,8 +54,8 @@ export function apply(ctx: Context): void {
     onIncompatible: candidate => bridge.attach(candidate),
   })
 
-  ctx.inject([QUICK_PHRASES_SERVICE] as never, (scope: Context) => {
-    const candidate: unknown = scope.get(QUICK_PHRASES_SERVICE as never)
+  ctx.inject([QUICK_PHRASES_SERVICE], (scope: Pick<Context, 'effect' | 'get'>) => {
+    const candidate: unknown = scope.get(QUICK_PHRASES_SERVICE)
     scope.effect(() => phrasesBridge.attach(candidate), `${NS}: quick phrases bridge`)
   })
 }

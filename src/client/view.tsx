@@ -915,7 +915,7 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, phrasesService, t, onActiv
 export function PondOverlay({ ctx, bridge, phrasesBridge, prefsStore, pondStorage, sound, visitorSignal, t, usePanelInfo }: PropsLocale<typeof NS>
   & Pick<PropsRuntime<'shell.overlay'>, 'usePanelInfo'>
   & {
-    readonly ctx: Context
+    readonly ctx: Pick<Context, 'layout' | 'sessions'>
     readonly bridge: HubBridge
     readonly phrasesBridge?: PhrasesBridge
     readonly prefsStore: PreferencesStore

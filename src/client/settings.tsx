@@ -321,7 +321,7 @@ export function WhaleSettings({ t, bridge, store, sound, visitorSignal }: PropsL
 }
 
 export function registerSettings(
-  ctx: Context,
+  ctx: Pick<Context, 'effect' | 'slots'>,
   bridge: HubBridge,
   store: PreferencesStore,
   sound: SoundEngine,
