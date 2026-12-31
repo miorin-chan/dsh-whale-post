@@ -7,8 +7,9 @@
 
 ## 实现与宿主接口
 
-浮鲸传信为纯 Client 侧插件（`src/host/index.ts` 为空壳），
-注册 `shell.overlay`（`order: 95`）与 `plugins.bundle.config` 两个插槽，
+Host 通过 Cordis `Config` 声明共享偏好，各字段用 `.volatile()` 原位更新。
+详情页已有独立控件，因此 Host 在可选的 `settings` 服务上关闭自动生成表单。
+Client 注册 `shell.overlay`（`order: 95`）与 `plugins.bundle.config` 两个插槽，
 并通过运行时 `ctx.inject(['sidebarActivityHub'], ...)` 弱连接中控台，
 不在 `package.json` 的 `dsh.client.inject` 中硬依赖 `@miorin/dsh-activity-hub`。
 
@@ -41,9 +42,16 @@
   「留白水域」与「安静岸边」模式在新冒头、拖放回游、浮标与动态开关面板时自动避让并让已有小鲸鱼平滑滑开让位，
   「自由水面」模式不避让会话面板；`dragOverridesZone` 默认关闭（手动拖放仍服从当前水域与面板让位），
   开启后手动拖放的小鲸鱼在视口边界内保持原位，不受水域切换或面板避让影响。
-- **偏好与自定义形象存储**：使用浏览器 `localStorage` 键
-  `dsh.whale-post.{skin,size-percent,custom-image,zone,drag-overrides-zone,max-visible,sound-enabled,size-jitter,only-other-sessions,suppress-auto-expand,casual-visit,single-visitor}.v1`，
-  跨标签监听 `storage` 事件。
+- **共享偏好**由 `ctx.configForms.get('dsh-whale-post')` 提供。客户端使用
+  [`@miorin/dsh-client-preferences/profile`](https://github.com/miorin-chan/dsh-client-preferences/blob/main/README.zh.md)
+  迁移旧键并订阅 `skin`（内置款）、`sizeJitter`、`onlyOtherSessions`、
+  `suppressAutoExpand`、`casualVisit` 和 `singleVisitor`。
+  旧开关接受 `1` / `0` 与 `true` / `false`。
+  配置加载时暂用有效旧值或默认值，等待首次配置结果后再恢复已有鲸鱼，避免按临时上限丢掉第二只鲸鱼或重置个体大小。
+- **本机偏好与自定义形象**保留
+  `dsh.whale-post.{size-percent,custom-image,zone,drag-overrides-zone,max-visible,sound-enabled}.v1`，
+  通过 `storage` 事件同步同一浏览器的标签页。
+  `dsh.whale-post.skin.v1` 仅用 `custom` 覆盖共享形象，用户切回内置形象时，等 Host 保存成功再解除覆盖。
   导入本机图片时校验白名单 MIME、文件大小与 SVG 安全规则（拒绝脚本与事件属性），保留动图 GIF 原帧，
   按需缩放静态大图，不上传网络。
 - **水面状态持久化（`pond-storage.ts`）**：

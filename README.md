@@ -59,12 +59,18 @@ Drag any whale (> 6 px) to nudge it across the surface.
 Right-click a pending request whale or click its hover close dot to let it dive for now without rejecting
 or cancelling the underlying request—it remains waiting in Activity hub and can be recalled from the buoy.
 
-## Limits
+## Preference storage and limits
 
-- Pure client-side presentation layer; never modifies DSH core or collector state directly.
-- Auto-hides while viewing Settings or Plugins pages and respects `prefers-reduced-motion`.
-- Preferences, custom imported images, and active whale positions, physical properties (scale and personal spacing),
-  and interaction states are stored per-browser in `localStorage` so they survive reloading or reopening sessions.
+- Clients using the same DSH profile share the built-in character, **Subtle size variation**,
+  **Other sessions only**, **Keep sidebar quiet**, **Occasional visits** and **Single visiting whale**.
+  On upgrade, Whale post imports eligible browser preferences without overwriting existing profile choices.
+- **Custom** and its image stay in this browser.
+  Selecting a built-in character again removes the local override after the profile saves it.
+  The imported image stays available until you clear it.
+- Base size, water zone, manual placement, the simultaneous limit and sound stay in this browser.
+  Whale positions, individual sizes, spacing and interactions also survive reopening sessions here.
+- The overlay hides on Settings and Plugins pages and respects `prefers-reduced-motion`.
+  It leaves DSH core and the original request handlers unchanged.
 
 ## Screenshots
 
