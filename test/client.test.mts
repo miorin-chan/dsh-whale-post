@@ -4,6 +4,7 @@ import React, { act } from 'react'
 import {
   assertEightLocaleParity,
   createMemoryStorage,
+  createTestConfigForm,
   createObservableSource,
   createTestContext,
   installDomEnvironment,
@@ -12,6 +13,7 @@ import {
 import type { ActivityFeedSnapshot, ActivityItem, ActivityRow, CompatibleActivityHub } from '../src/client/hub-client.js'
 import type { PondGeometry } from '../src/client/pond-layout.js'
 import type { SoundCue } from '../src/client/sound.js'
+import { PROFILE_DEFAULTS } from '../lib/profile.js'
 
 type Client = typeof import('../src/client/index.js')
 
@@ -19,9 +21,6 @@ const loaded = loadClientBundle<Client>(new URL('../client.js', import.meta.url)
   expectedId: '@miorin/dsh-whale-post',
   react: React,
   primitiveOverrides: {
-    SegmentedControl: ({ id, label, value, options, onChange }: { id: string; label: string; value: string; options: { value: string; label: string; title?: string }[]; onChange: (v: string) => void }) =>
-      React.createElement('div', { id, role: 'tablist', 'aria-label': label, 'data-value': value },
-        options.map(o => React.createElement('button', { key: o.value, id: `${id}-${o.value}`, type: 'button', role: 'tab', title: o.title, 'aria-selected': o.value === value, onClick: () => onChange(o.value) }, o.label))),
     Tooltip: ({ label, openOnClick, disabled, children }: {
       label?: string | (() => string); openOnClick?: boolean; disabled?: boolean; children: React.ReactElement<{ onClick?: (e: unknown) => void }>
     }) => {
@@ -103,7 +102,7 @@ const NARROW_GEOM: PondGeometry = {
 }
 
 test('registers locale (8 languages with key parity), settings, overlay, weak hub bridge, and disposes cleanly', () => {
-  assert.deepEqual(plugin.inject, ['locale', 'slots', 'layout', 'sessions'])
+  assert.deepEqual(plugin.inject, ['locale', 'slots', 'layout', 'sessions', 'configForms'])
   assertEightLocaleParity(plugin.LABELS)
 
   let hubScopeFn: ((scope: unknown) => void) | undefined
@@ -155,6 +154,79 @@ test('hub bridge distinguishes compatible v1 hub, legacy/incompatible hub, and d
   bridge.dispose()
 })
 
+test('migrates only decoded legacy choices and never uses old shared keys for subsequent edits', async () => {
+  const storage = makeMemoryStorage()
+  const keys = plugin.PREF_KEYS
+  storage.setItem(keys.skin, 'sticker-whale')
+  storage.setItem(keys.sizeJitter, '1')
+  storage.setItem(keys.onlyOtherSessions, 'true')
+  storage.setItem(keys.suppressAutoExpand, '0')
+  storage.setItem(keys.singleVisitor, 'false')
+  storage.setItem(keys.casualVisit, 'quick')
+  storage.setItem(keys.zone, 'dock')
+  const form = createTestConfigForm(PROFILE_DEFAULTS, { revision: 19 })
+  const store = plugin.createPreferencesStore(form, storage, null)
+  assert.equal(store.getSnapshot().skin, 'sticker-whale')
+  assert.equal(store.profile.isWritable(), false)
+  storage.setItem(keys.skin, 'custom')
+  await new Promise(resolve => setImmediate(resolve))
+  const expected = { skin: 'sticker-whale', sizeJitter: true, onlyOtherSessions: true, suppressAutoExpand: false,
+    casualVisit: 'quick', singleVisitor: false }
+  assert.deepEqual(form.writes, [{
+    kind: 'mutate', expectedRevision: 19,
+    ops: Object.entries(expected).map(([key, value]) => ({ op: 'set', path: [key], value })),
+  }])
+  assert.equal(storage.getItem(keys.skin), 'custom')
+  assert.equal(storage.getItem(keys.zone), 'dock')
+  for (const key of Object.keys(expected).slice(1)) assert.equal(storage.getItem(keys[key]), null)
+  assert.equal(await store.profile.set('casualVisit', 'short'), true)
+  assert.equal(store.getSnapshot().casualVisit, 'short')
+  assert.equal(storage.getItem(keys.casualVisit), null)
+  store.dispose()
+  assert.equal(form.listenerCount, 0)
+})
+
+test('skips corrupt and missing values and respects explicit and inherited Host choices', () => {
+  const storage = makeMemoryStorage()
+  storage.setItem(plugin.PREF_KEYS.skin, 'sticker-whale')
+  storage.setItem(plugin.PREF_KEYS.casualVisit, 'long')
+  storage.setItem(plugin.PREF_KEYS.onlyOtherSessions, 'yes')
+  storage.setItem(plugin.PREF_KEYS.singleVisitor, '1')
+  const inherited = { ...PROFILE_DEFAULTS, singleVisitor: false }
+  const form = createTestConfigForm(inherited, { base: inherited, user: { skin: 'whale-girl' } })
+  const store = plugin.createPreferencesStore(form, storage, null)
+  assert.deepEqual(form.writes, [])
+  assert.deepEqual(store.getSnapshot(), { ...plugin.DEFAULT_PREFERENCES, ...inherited })
+  store.dispose()
+})
+
+test('custom selection and image stay local until a built-in choice succeeds, including on disposal', async () => {
+  const storage = makeMemoryStorage()
+  const image = { name: 'pet.png', dataUrl: 'data:image/png;base64,AAAA' }
+  storage.setItem(plugin.PREF_KEYS.skin, 'custom')
+  storage.setItem(plugin.PREF_KEYS.customImage, JSON.stringify(image))
+  const form = createTestConfigForm(PROFILE_DEFAULTS)
+  const store = plugin.createPreferencesStore(form, storage, null)
+  form.replaceValue({ ...PROFILE_DEFAULTS, skin: 'sticker-whale' })
+  assert.deepEqual(form.writes, [])
+  assert.equal(store.getSnapshot().skin, 'custom')
+  form.setRejectWrites(true)
+  assert.equal(await store.saveSkin('whale-girl'), false)
+  assert.equal(store.getSnapshot().skin, 'custom')
+  form.setRejectWrites(false)
+  assert.equal(await store.saveSkin('whale-girl'), true)
+  assert.equal(store.getSnapshot().skin, 'whale-girl')
+  assert.equal(storage.getItem(plugin.PREF_KEYS.skin), null)
+  assert.deepEqual(store.getSnapshot().customImage, image)
+  assert.equal(await store.saveSkin('custom'), true)
+  assert.deepEqual(form.getSnapshot().user, { skin: 'whale-girl' })
+  const pending = store.saveSkin('sticker-whale')
+  store.dispose()
+  assert.equal(await pending, false)
+  assert.equal(storage.getItem(plugin.PREF_KEYS.skin), 'custom')
+  assert.equal(storage.getItem(plugin.PREF_KEYS.customImage), JSON.stringify(image))
+})
+
 test('preferences persist, sync across tabs, handle storage failure, and validate/reject custom images', async () => {
   const storage = makeMemoryStorage()
   const listeners = new Set<(e: Event) => void>()
@@ -162,63 +234,38 @@ test('preferences persist, sync across tabs, handle storage failure, and validat
     addEventListener(_type: string, fn: (e: Event) => void) { listeners.add(fn) },
     removeEventListener(_type: string, fn: (e: Event) => void) { listeners.delete(fn) },
   }
-  const store = plugin.createPreferencesStore(storage, win as never)
+  const store = plugin.createPreferencesStore(createTestConfigForm(PROFILE_DEFAULTS), storage, win as never)
   assert.deepEqual(store.getSnapshot(), plugin.DEFAULT_PREFERENCES)
 
-  assert.equal(store.set('skin', 'sticker-whale'), true)
-  assert.equal(store.set('zone', 'dock'), true)
-  assert.equal(store.set('maxVisible', 1), true)
+  assert.equal(store.device.set('zone', 'dock'), true)
+  assert.equal(store.device.set('maxVisible', 1), true)
   assert.equal(storage.getItem(plugin.PREF_KEYS.maxVisible), '1')
-  assert.equal(store.set('maxVisible', 8), true)
+  assert.equal(store.device.set('maxVisible', 8), true)
   assert.equal(storage.getItem(plugin.PREF_KEYS.maxVisible), '8')
-  assert.equal(store.set('maxVisible', 'unlimited'), true)
+  assert.equal(store.device.set('maxVisible', 'unlimited'), true)
   assert.equal(storage.getItem(plugin.PREF_KEYS.maxVisible), 'unlimited')
-  assert.equal(store.set('soundEnabled', false), true)
-  assert.equal(store.getSnapshot().sizeJitter, false)
-  assert.equal(store.set('sizeJitter', true), true)
-  assert.equal(storage.getItem(plugin.PREF_KEYS.sizeJitter), '1')
-  assert.equal(storage.getItem(plugin.PREF_KEYS.skin), 'sticker-whale')
-  assert.equal(store.getSnapshot().casualVisit, 'off')
-  assert.equal(store.set('casualVisit', 'quick'), true)
-  assert.equal(storage.getItem(plugin.PREF_KEYS.casualVisit), 'quick')
-  assert.equal(store.set('casualVisit', 'short'), true)
-  assert.equal(storage.getItem(plugin.PREF_KEYS.casualVisit), 'short')
-  assert.equal(store.getSnapshot().singleVisitor, true)
-  assert.equal(store.set('singleVisitor', false), true)
-  assert.equal(storage.getItem(plugin.PREF_KEYS.singleVisitor), '0')
+  assert.equal(store.device.set('soundEnabled', false), true)
 
-  // Simulate cross-tab updates (one StorageEvent per changed key) & invalid cadence fallback
-  const changedKeys = [
-    plugin.PREF_KEYS.zone,
-    plugin.PREF_KEYS.maxVisible,
-    plugin.PREF_KEYS.sizeJitter,
-    plugin.PREF_KEYS.casualVisit,
-    plugin.PREF_KEYS.singleVisitor,
-  ]
+  // Only device fields follow cross-tab storage events.
   storage.setItem(plugin.PREF_KEYS.zone, 'free')
   storage.setItem(plugin.PREF_KEYS.maxVisible, '1')
-  storage.setItem(plugin.PREF_KEYS.sizeJitter, '0')
-  storage.setItem(plugin.PREF_KEYS.casualVisit, 'quick')
-  storage.setItem(plugin.PREF_KEYS.singleVisitor, '1')
-  for (const key of changedKeys) {
-    for (const l of listeners) l({ key } as StorageEvent)
+  storage.setItem(plugin.PREF_KEYS.skin, 'custom')
+  storage.setItem(plugin.PREF_KEYS.sizeJitter, '1')
+  for (const key of ['zone', 'maxVisible', 'skin', 'sizeJitter'] as const) {
+    for (const l of listeners) l({ key: plugin.PREF_KEYS[key] } as StorageEvent)
   }
   assert.equal(store.getSnapshot().zone, 'free')
   assert.equal(store.getSnapshot().maxVisible, 1)
+  assert.equal(store.getSnapshot().skin, 'custom')
   assert.equal(store.getSnapshot().sizeJitter, false)
-  assert.equal(store.getSnapshot().casualVisit, 'quick')
-  assert.equal(store.getSnapshot().singleVisitor, true)
-  storage.setItem(plugin.PREF_KEYS.casualVisit, 'long')
-  for (const l of listeners) l({ key: plugin.PREF_KEYS.casualVisit } as StorageEvent)
-  assert.equal(store.getSnapshot().casualVisit, 'off')
 
   // Reject malformed customImage payload in store.set
-  assert.equal(store.set('customImage', { dataUrl: 'javascript:alert(1)', name: 'bad.png' }), false)
+  assert.equal(store.device.set('customImage', { dataUrl: 'javascript:alert(1)', name: 'bad.png' }), false)
   assert.equal(store.getSnapshot().customImage, null)
 
   // Storage failure updates live memory state but returns false
-  const failing = plugin.createPreferencesStore(makeMemoryStorage(true), null)
-  assert.equal(failing.set('soundEnabled', false), false)
+  const failing = plugin.createPreferencesStore(createTestConfigForm(PROFILE_DEFAULTS), makeMemoryStorage(true), null)
+  assert.equal(failing.device.set('soundEnabled', false), false)
   assert.equal(failing.getSnapshot().soundEnabled, false)
   failing.dispose()
 
@@ -611,6 +658,7 @@ function mountPond(
   initialRows: ActivityRow[] = [],
   initialStorage?: Record<string, string>,
   browser: 'webkit' | 'chromium' = 'webkit',
+  form = createTestConfigForm(PROFILE_DEFAULTS),
 ) {
   test.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 })
   const dom = installDomEnvironment({
@@ -661,6 +709,7 @@ function mountPond(
       sessions: { list },
     },
   })
+  ctx.configForms.register('dsh-whale-post', form)
 
   plugin.apply(ctx as never)
 
@@ -696,7 +745,7 @@ function mountPond(
     assert.equal(suppressedCount, 0)
   })
   return {
-    container: mounted.container, render, connect, publish, select, notes, activations, feedListeners,
+    container: mounted.container, form, render, connect, publish, select, notes, activations, feedListeners,
     audioContexts: () => audioContexts, activation,
     commits: () => commits, suppressed: () => suppressedCount, disconnect,
     tick: (ms: number) => act(async () => { test.mock.timers.tick(ms) }),
@@ -846,6 +895,46 @@ test('disabling soundEnabled before initial gesture removes armed listeners and 
   window.dispatchEvent(new window.Event('pointerdown'))
   window.dispatchEvent(new window.Event('keydown'))
   assert.equal(audioContexts(), 0)
+})
+
+test('late profile updates reach the pond, with inline feedback on rejected changes and local controls still available', async t => {
+  const form = createTestConfigForm(PROFILE_DEFAULTS, { status: 'loading' })
+  const { container, render, connect, suppressed } = mountPond(t, [], undefined, 'webkit', form)
+  await render(null)
+  await connect()
+  const toggle = container.querySelector<HTMLButtonElement>('[data-dsh-whale-quiet-sidebar] [role="switch"]')!
+  const custom = container.querySelector<HTMLButtonElement>('[data-dsh-whale-skin] [id$="-custom"]')!
+  const builtIn = container.querySelector<HTMLButtonElement>('[data-dsh-whale-skin] [id$="-whale-girl"]')!
+  const cadence = container.querySelector<HTMLButtonElement>('[data-dsh-whale-casual-visit] [id$="-quick"]')!
+  assert.ok(toggle.disabled && builtIn.disabled && cadence.disabled)
+  await act(async () => { custom.click() })
+  assert.equal(window.localStorage.getItem(plugin.PREF_KEYS.skin), 'custom')
+  await act(async () => { form.setStatus('unavailable') })
+  assert.equal(container.querySelector('[data-dsh-whale-quiet-sidebar] + [role="status"]')?.textContent, plugin.LABELS.en.unavailable)
+  await act(async () => {
+    form.publish({ status: 'ready', writable: false, value: { ...PROFILE_DEFAULTS, suppressAutoExpand: false } })
+  })
+  assert.ok(toggle.disabled && builtIn.disabled && cadence.disabled)
+  assert.equal(toggle.getAttribute('aria-checked'), 'false')
+  assert.equal(suppressed(), 0)
+  assert.deepEqual(form.writes, [])
+  await act(async () => { form.setWritable(true) })
+  assert.ok(!toggle.disabled && !builtIn.disabled && !cadence.disabled)
+  form.setRejectWrites(true)
+  await act(async () => { toggle.click(); builtIn.click(); cadence.click() })
+  assert.equal(suppressed(), 0)
+  assert.equal(custom.getAttribute('aria-selected'), 'true')
+  for (const row of ['quiet-sidebar', 'skin', 'casual-visit']) {
+    assert.equal(container.querySelector(`[data-dsh-whale-${row}] + [role="alert"]`)?.textContent, plugin.LABELS.en.saveFailed)
+  }
+  form.setRejectWrites(false)
+  await act(async () => { toggle.click(); builtIn.click(); cadence.click() })
+  assert.equal(suppressed(), 1)
+  assert.deepEqual(form.getSnapshot().user, { suppressAutoExpand: true, skin: 'whale-girl', casualVisit: 'quick' })
+  assert.equal(window.localStorage.getItem(plugin.PREF_KEYS.skin), null)
+  assert.ok(!container.querySelector('[role="alert"]'))
+  await act(async () => { form.replaceValue({ ...PROFILE_DEFAULTS, suppressAutoExpand: false }) })
+  assert.equal(suppressed(), 0)
 })
 
 test('PondOverlay and WhaleSettings render in React, suppress auto-expand, forward clicks, and hide off conversation', async test => {
@@ -1585,7 +1674,7 @@ test('casual visitor works in React UI (even without Activity Hub): one-shot sum
   // Start on Plugins page with no Activity Hub connected: default off (far-right tab), summon button available with zero status bloat
   await render('plugins')
   window.dispatchEvent(new window.Event('pointerdown'))
-  assert.equal(container.querySelector('[data-dsh-whale-casual-visit] [role="tablist"]')?.getAttribute('data-value'), 'off')
+  assert.ok(container.querySelector('[data-dsh-whale-casual-visit] [id$="-off"][aria-selected="true"]'))
   const cadenceTabs = [...container.querySelectorAll<HTMLButtonElement>('[data-dsh-whale-casual-visit] [role="tab"]')]
   assert.equal(cadenceTabs.length, 4)
   assert.ok(cadenceTabs[cadenceTabs.length - 1]!.id.endsWith('-off'), 'Off tab sits on the far right')
@@ -1712,7 +1801,7 @@ test('casual visitor works in React UI (even without Activity Hub): one-shot sum
 
   // 3) Switch cadence to quick (5-30s) -> random timer surfaces a visitor within 30s; keyboard pets & Escape dives happily
   await selectCadence(0)
-  assert.equal(container.querySelector('[data-dsh-whale-casual-visit] [role="tablist"]')?.getAttribute('data-value'), 'quick')
+  assert.ok(container.querySelector('[data-dsh-whale-casual-visit] [id$="-quick"][aria-selected="true"]'))
   await tick(30_000 + 50)
   await tick(400)
   assert.ok(getVisitor())
@@ -2529,6 +2618,7 @@ test('normal whale in PondOverlay opens circular quick-phrases bubbles on hover/
     },
   }
 
+  ctx.configForms.register('dsh-whale-post', createTestConfigForm(PROFILE_DEFAULTS))
   plugin.apply(ctx as never)
   const overlayRender = ctx.slots.require('shell.overlay').component
   ctx.setService('quickPhrases', service)
@@ -2898,11 +2988,14 @@ test('PondOverlay automatically observes live conversation.chat.aside mount/unmo
 test('dragOverridesZone defaults to false (enforcing zone & panel yield) and when enabled keeps manual placements pinned across zone/panel changes', async test => {
   assert.equal(plugin.DEFAULT_PREFERENCES.dragOverridesZone, false)
   const storage = makeMemoryStorage()
-  const store = plugin.createPreferencesStore(storage, null)
+  const open = () => plugin.createPreferencesStore(createTestConfigForm(PROFILE_DEFAULTS), storage, null)
+  const store = open()
   assert.equal(store.getSnapshot().dragOverridesZone, false)
-  store.set('dragOverridesZone', true)
-  assert.equal(plugin.createPreferencesStore(storage, null).getSnapshot().dragOverridesZone, true)
+  store.device.set('dragOverridesZone', true)
   store.dispose()
+  const reopened = open()
+  assert.equal(reopened.getSnapshot().dragOverridesZone, true)
+  reopened.dispose()
 
   const geom: PondGeometry = {
     width: 1440, height: 900,
@@ -3367,6 +3460,7 @@ test('PondOverlay persists whales, scales, pets, and mid-glide drop positions ac
     dom.restore()
   })
 
+  const form = createTestConfigForm(PROFILE_DEFAULTS)
   const mountSession = () => {
     const ctx = createTestContext({
       activeLocale: 'en',
@@ -3375,6 +3469,7 @@ test('PondOverlay persists whales, scales, pets, and mid-glide drop positions ac
         sessions: { list: createObservableSource({ byId: {} }) },
       },
     })
+    ctx.configForms.register('dsh-whale-post', form)
     plugin.apply(ctx as never)
 
     let summonPhrasesCb: (() => void) | null = null
@@ -3480,8 +3575,10 @@ test('PondOverlay persists whales, scales, pets, and mid-glide drop positions ac
   await s1.unmount()
 
   // Reopen DSH: all whales restore silently without Activity Hub at exact persisted positions, scales, and pet counts
+  form.setStatus('loading')
   const s2 = mountSession()
   await s2.render(null)
+  await act(async () => { form.setStatus('ready') })
   await s2.connectPhrases()
   await act(async () => { t.mock.timers.tick(50) })
 

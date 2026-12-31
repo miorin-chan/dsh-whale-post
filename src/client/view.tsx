@@ -1013,7 +1013,11 @@ export function PondOverlay({ ctx, bridge, phrasesBridge, prefsStore, pondStorag
   const refreshGeomRef = useRef<() => PondGeometry>(() => measurePondGeometry())
   useEffect(() => { requestSync.current?.() }, [prefs])
 
+  // The temporary single-visitor default would discard saved whales before their profile arrives.
+  const awaitingRestore = useSyncExternalStore(prefsStore.subscribe,
+    () => lifecycle.awaitingRestore && prefsStore.status() === 'loading')
   useEffect(() => {
+    if (awaitingRestore) return
     // The first feed, sound cues and timers belong to the pond even when no surface is visible.
     // Sample once per synchronous burst so a transient removal cannot start an irreversible dive.
     let active = true
@@ -1190,7 +1194,7 @@ export function PondOverlay({ ctx, bridge, phrasesBridge, prefsStore, pondStorag
       mo?.disconnect()
       ro?.disconnect()
     }
-  }, [ctx, lifecycle, bridge, hub, phrasesBridge, phrasesService, inConversation, prefsStore, visitorSignal, visible])
+  }, [ctx, lifecycle, bridge, hub, phrasesBridge, phrasesService, inConversation, prefsStore, visitorSignal, visible, awaitingRestore])
 
   if (!prefs || !pond || !geom) return null
   const hasBuoy = pond.queuedCount > 0 || pond.dismissedCount > 0

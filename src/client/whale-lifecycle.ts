@@ -101,6 +101,7 @@ export interface SyncInput {
 }
 
 export interface WhaleLifecycleController {
+  readonly awaitingRestore: boolean
   getSnapshot(): PondSnapshot
   subscribe(listener: () => void): () => void
   sync(params: SyncInput): void
@@ -796,6 +797,7 @@ export function createWhaleLifecycle(options: {
   const isFixed = (w: LiveWhale, override: boolean) => w.phase === 'active' || isExiting(w.phase) || (override && w.pinnedByUser)
 
   return {
+    get awaitingRestore() { return lastSync === null && pending.size > 0 },
     getSnapshot: () => snapshot,
     subscribe: (l) => { if (disposed) return () => {}; listeners.add(l); return () => { listeners.delete(l) } },
     sync(params) {

@@ -5,6 +5,8 @@ import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
+import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
+import type { WhaleProfile } from '../lib/profile.js'
 import { connectActivityHub, supportsActivityFeed } from '@miorin/dsh-activity-bus'
 import { createHubBridge } from './hub-client.js'
 import { LABELS, NS } from './locale.js'
@@ -16,7 +18,7 @@ import { createSoundEngine } from './sound.js'
 import { PondOverlay } from './view.js'
 import { createVisitorSignal } from './whale-lifecycle.js'
 
-export const inject = ['locale', 'slots', 'layout', 'sessions'] satisfies (keyof Context)[]
+export const inject = ['locale', 'slots', 'layout', 'sessions', 'configForms'] satisfies (keyof Context)[]
 
 type PluginContext = Pick<Context, (typeof inject)[number] | 'effect' | 'inject'>
 
@@ -25,7 +27,7 @@ const OVERLAY_SLOT = 'shell.overlay'
 export function apply(ctx: PluginContext): void {
   ctx.effect(() => ctx.locale.register(NS, LABELS), `${NS}: locale`)
 
-  const prefs = createPreferencesStore()
+  const prefs = createPreferencesStore(ctx.configForms.get<WhaleProfile>(NS))
   const pondStorage = createPondStateStore()
   const sound = createSoundEngine()
   const bridge = createHubBridge()

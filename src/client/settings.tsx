@@ -10,11 +10,13 @@ import {
   IconUserOutlineMedium, IconUsersOutlineMedium, SegmentedControl, StateDot, Switch, Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
-import { KnobRow, KnobsPanel } from '@miorin/dsh-plugin-knobs-ui'
+import {
+  KnobRow, KnobsPanel, knobsFeedbackKey, knobsFeedbackTone, useKnobField, useKnobSave, type KnobsSourceStatus,
+} from '@miorin/dsh-plugin-knobs-ui'
 import type { HubBridge } from './hub-client.js'
 import { NS, type LabelKey } from './locale.js'
 import {
-  prepareCustomImage, type CasualVisitCadence, type CustomImageError, type MaxVisibleCount, type PreferenceKey,
+  prepareCustomImage, type CasualVisitCadence, type CustomImageError, type DevicePreferences, type MaxVisibleCount,
   type PreferencesStore, type WaterZone, WHALE_SIZES, type WhaleSize, type WhaleSkin,
 } from './preferences.js'
 import type { SoundEngine } from './sound.js'
@@ -45,6 +47,7 @@ const SINGLE_VISITOR_SWITCH = {
 } as const
 
 type ToggleSpec = (typeof SIMPLE_SWITCHES)[number] | typeof DRAG_OVERRIDE_SWITCH | typeof SINGLE_VISITOR_SWITCH
+type DeviceKey = Exclude<keyof DevicePreferences, 'skin'>
 
 function SizeSlider({ label, value, save }: { label: string; value: WhaleSize; save: (size: WhaleSize) => void }) {
   const [draft, setDraft] = useState<WhaleSize>()
@@ -70,6 +73,35 @@ function SizeSlider({ label, value, save }: { label: string; value: WhaleSize; s
   )
 }
 
+function ToggleRow({ t, spec, store, status }: PropsLocale<typeof NS> & {
+  spec: ToggleSpec
+  store: PreferencesStore
+  status: KnobsSourceStatus
+}) {
+  const { key, hint, Icon, marker } = spec
+  const local = key === 'dragOverridesZone'
+  const id = useId()
+  const field = useKnobField<boolean>({
+    value: store.getSnapshot()[key],
+    status: local ? 'ready' : status,
+    writable: local || store.profile.isWritable(),
+    save: async next => local ? store.device.set(key, next) : store.profile.set(key, next),
+  })
+  return (
+    <KnobRow
+      {...{ [`data-dsh-whale-${marker}`]: '' }}
+      icon={<Icon size={16} />}
+      title={t(key)}
+      onTitleClick={field.disabled ? undefined : () => void field.commit(!field.value)}
+      description={t(hint)}
+      descriptionId={id}
+      feedback={field.rowFeedback(t)}
+      control={<Switch label={`${t('heading')} · ${t(key)}`} checked={field.value} disabled={field.disabled}
+        onChange={next => void field.commit(next)} describedBy={id} />}
+    />
+  )
+}
+
 export function WhaleSettings({ t, bridge, store, sound, visitorSignal }: PropsLocale<typeof NS> & {
   readonly bridge: HubBridge
   readonly store: PreferencesStore
@@ -79,16 +111,29 @@ export function WhaleSettings({ t, bridge, store, sound, visitorSignal }: PropsL
   const { status: hubStatus } = useSyncExternalStore(bridge.connection.subscribe, bridge.connection.getSnapshot)
   const prefs = useSyncExternalStore(store.subscribe, store.getSnapshot)
   const summonQueued = useSyncExternalStore(visitorSignal.subscribe, visitorSignal.isQueued)
-  const [failedKey, setFailedKey] = useState<PreferenceKey | null>(null)
+  const [failedKey, setFailedKey] = useState<DeviceKey | null>(null)
   const [imageError, setImageError] = useState<CustomImageError | null>(null)
   const pickerRef = useRef<HTMLInputElement>(null)
   const id = useId()
   const heading = t('heading')
 
-  const save = <K extends PreferenceKey>(key: K, value: ReturnType<PreferencesStore['getSnapshot']>[K]) => {
-    const ok = store.set(key, value)
+  const status = store.status()
+  const writable = store.profile.isWritable()
+  const skin = useKnobSave(store.saveSkin)
+  const skinStatus = knobsFeedbackKey({ status, writable, saving: skin.pending !== undefined, failed: skin.failed })
+  const cadence = useKnobField<CasualVisitCadence>({
+    value: prefs.casualVisit, status, writable,
+    async save(next) {
+      const cancelQueued = next === 'off' && visitorSignal.isQueued()
+      const saved = await store.profile.set('casualVisit', next)
+      if (saved && cancelQueued) visitorSignal.clear()
+      return saved
+    },
+  })
+
+  const save = <K extends DeviceKey>(key: K, value: DevicePreferences[K]) => {
+    const ok = store.device.set(key, value)
     setFailedKey(ok ? (cur => (cur === key ? null : cur)) : key)
-    return ok
   }
 
   const toggleSound = (next: boolean) => {
@@ -101,39 +146,20 @@ export function WhaleSettings({ t, bridge, store, sound, visitorSignal }: PropsL
     setImageError(null)
     const result = await prepareCustomImage(file)
     if (!result.ok) { setImageError(result.error); return }
-    const saved = store.set('customImage', result.asset)
-    store.set('skin', 'custom')
+    const saved = store.device.set('customImage', result.asset)
     if (!saved) setImageError('saveFailed')
   }
 
   const skinFeedback = imageError
     ? { id: `${id}-skin-err`, text: t(ERROR_KEYS[imageError]), tone: 'alert' as const }
-    : failedKey === 'skin'
-      ? { id: `${id}-skin-err`, text: t('saveFailed'), tone: 'alert' as const }
+    : skinStatus
+      ? { id: `${id}-skin-err`, text: t(skinStatus), tone: knobsFeedbackTone(skinStatus) }
       : prefs.skin === 'custom' && !prefs.customImage
         ? { id: `${id}-skin-err`, text: t('customImageFallback'), tone: 'status' as const }
         : undefined
 
-  const renderSwitch = ({ key, hint, Icon, marker }: ToggleSpec) => {
-    const title = t(key)
-    const descId = `${id}-${key}`
-    return (
-      <KnobRow
-        key={key}
-        {...{ [`data-dsh-whale-${marker}`]: '' }}
-        icon={<Icon size={16} />}
-        title={title}
-        onTitleClick={() => save(key, !prefs[key])}
-        description={t(hint)}
-        descriptionId={descId}
-        feedback={failedKey === key ? { text: t('saveFailed'), tone: 'alert' } : undefined}
-        control={<Switch label={`${heading} · ${title}`} checked={prefs[key]} onChange={next => save(key, next)} describedBy={descId} />}
-      />
-    )
-  }
-
   return (
-    <KnobsPanel scope={PACKAGE_NAME} heading={heading} note={t('localOnly')} styles={SETTINGS_EXTRA_STYLES}>
+    <KnobsPanel scope={PACKAGE_NAME} heading={heading} note={t('deviceNote')} styles={SETTINGS_EXTRA_STYLES}>
       {hubStatus !== 'connected' && (
         <KnobRow
           data-dsh-whale-hub-notice={hubStatus}
@@ -160,7 +186,7 @@ export function WhaleSettings({ t, bridge, store, sound, visitorSignal }: PropsL
             </Button>
             {prefs.customImage && (
               <Button variant="outline" size="sm" icon={<IconRefreshOutlineRegular size={14} />} aria-label={t('clearImage')}
-                onClick={() => { setImageError(null); save('customImage', null) }}>
+                onClick={() => { setImageError(store.device.set('customImage', null) ? null : 'saveFailed') }}>
                 {t('clearImage')}
               </Button>
             )}
@@ -179,10 +205,15 @@ export function WhaleSettings({ t, bridge, store, sound, visitorSignal }: PropsL
             id={`${id}-skin`}
             label={`${heading} · ${t('skin')}`}
             value={prefs.skin}
-            onChange={(next) => { setImageError(null); save('skin', next) }}
+            disabled={skin.pending !== undefined}
+            onChange={next => {
+              if (next !== 'custom' && !writable) return
+              setImageError(null)
+              void skin.commit(next)
+            }}
             options={[
-              { value: 'whale-girl', label: t('skinGirl') },
-              { value: 'sticker-whale', label: t('skinSticker') },
+              { value: 'whale-girl', label: t('skinGirl'), disabled: !writable },
+              { value: 'sticker-whale', label: t('skinSticker'), disabled: !writable },
               { value: 'custom', label: t('skinCustom') },
             ]}
           />
@@ -195,7 +226,7 @@ export function WhaleSettings({ t, bridge, store, sound, visitorSignal }: PropsL
         title={t('sizePercent')}
         description={t('sizeHint')}
         wrap="wide"
-        feedback={failedKey === 'sizePercent' ? { text: t('saveFailed'), tone: 'alert' } : undefined}
+        feedback={failedKey === 'sizePercent' ? { text: t('localSaveFailed'), tone: 'alert' } : undefined}
         control={<SizeSlider label={t('sizePercent')} value={prefs.sizePercent} save={size => save('sizePercent', size)} />}
       />
 
@@ -205,7 +236,7 @@ export function WhaleSettings({ t, bridge, store, sound, visitorSignal }: PropsL
         title={t('zone')}
         description={t('zoneHint')}
         wrap="wide"
-        feedback={failedKey === 'zone' ? { text: t('saveFailed'), tone: 'alert' } : undefined}
+        feedback={failedKey === 'zone' ? { text: t('localSaveFailed'), tone: 'alert' } : undefined}
         control={
           <SegmentedControl<WaterZone>
             id={`${id}-zone`}
@@ -221,7 +252,7 @@ export function WhaleSettings({ t, bridge, store, sound, visitorSignal }: PropsL
         }
       />
 
-      {renderSwitch(DRAG_OVERRIDE_SWITCH)}
+      <ToggleRow spec={DRAG_OVERRIDE_SWITCH} store={store} status={status} t={t} />
 
       <KnobRow
         data-dsh-whale-max=""
@@ -230,7 +261,7 @@ export function WhaleSettings({ t, bridge, store, sound, visitorSignal }: PropsL
         title={t('maxVisible')}
         description={t('maxVisibleHint')}
         wrap="wide"
-        feedback={failedKey === 'maxVisible' ? { text: t('saveFailed'), tone: 'alert' } : undefined}
+        feedback={failedKey === 'maxVisible' ? { text: t('localSaveFailed'), tone: 'alert' } : undefined}
         control={
           <SegmentedControl<'1' | '2' | '4' | '6' | '8' | 'unlimited'>
             id={`${id}-max`}
@@ -256,7 +287,7 @@ export function WhaleSettings({ t, bridge, store, sound, visitorSignal }: PropsL
         onTitleClick={() => toggleSound(!prefs.soundEnabled)}
         description={t('soundEnabledHint')}
         descriptionId={`${id}-sound`}
-        feedback={failedKey === 'soundEnabled' ? { text: t('saveFailed'), tone: 'alert' } : undefined}
+        feedback={failedKey === 'soundEnabled' ? { text: t('localSaveFailed'), tone: 'alert' } : undefined}
         control={
           <div className="dwp-inline-controls">
             <Button variant="outline" size="sm" icon={<IconPlayOutlineRegular size={13} />} onClick={() => sound.play('preview', true)}>
@@ -267,7 +298,7 @@ export function WhaleSettings({ t, bridge, store, sound, visitorSignal }: PropsL
         }
       />
 
-      {SIMPLE_SWITCHES.map(renderSwitch)}
+      {SIMPLE_SWITCHES.map(spec => <ToggleRow key={spec.key} spec={spec} store={store} status={status} t={t} />)}
 
       <KnobRow
         data-dsh-whale-casual-visit=""
@@ -275,7 +306,7 @@ export function WhaleSettings({ t, bridge, store, sound, visitorSignal }: PropsL
         title={t('casualVisit')}
         description={t('casualVisitHint')}
         wrap="wide"
-        feedback={failedKey === 'casualVisit' ? { text: t('saveFailed'), tone: 'alert' } : undefined}
+        feedback={cadence.rowFeedback(t)}
         control={
           <div className="dwp-inline-controls">
             <Tooltip
@@ -299,11 +330,9 @@ export function WhaleSettings({ t, bridge, store, sound, visitorSignal }: PropsL
             <SegmentedControl<CasualVisitCadence>
               id={`${id}-casual-visit`}
               label={`${heading} · ${t('casualVisit')}`}
-              value={prefs.casualVisit}
-              onChange={(next) => {
-                if (next === 'off') visitorSignal.clear()
-                save('casualVisit', next)
-              }}
+              value={cadence.value}
+              disabled={cadence.disabled}
+              onChange={next => void cadence.commit(next)}
               options={[
                 { value: 'quick', label: t('casualVisitQuick') },
                 { value: 'short', label: t('casualVisitShort') },
@@ -315,7 +344,7 @@ export function WhaleSettings({ t, bridge, store, sound, visitorSignal }: PropsL
         }
       />
 
-      {renderSwitch(SINGLE_VISITOR_SWITCH)}
+      <ToggleRow spec={SINGLE_VISITOR_SWITCH} store={store} status={status} t={t} />
     </KnobsPanel>
   )
 }

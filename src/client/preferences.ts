@@ -1,20 +1,22 @@
-/** Persistent localStorage preferences and validated local custom-avatar import. */
-
+import { createProfilePreferences, type ProfileForm } from '@miorin/dsh-client-preferences/profile'
 import {
   booleanPreferenceCodec,
   createKeyedPreferencesStore,
   enumPreferenceCodec,
   jsonPreferenceCodec,
+  notifyPreferenceListeners,
+  resolveLocalStorage,
   type PreferenceCodec,
   type StorageEventTargetLike,
 } from '@miorin/dsh-client-preferences/storage'
+import { BUILT_IN_SKINS, CADENCES, PROFILE_DEFAULTS, type WhaleProfile } from '../lib/profile.js'
 
-export type WhaleSkin = 'sticker-whale' | 'whale-girl' | 'custom'
+export type WhaleSkin = WhaleProfile['skin'] | 'custom'
 export const WHALE_SIZES = [50, 55, 60, 65, 70, 75, 80, 85, 90, 95, 100, 110, 120, 130, 140, 150, 160, 170, 180, 190, 200] as const
 export type WhaleSize = typeof WHALE_SIZES[number]
 export type WaterZone = 'margin' | 'free' | 'dock'
 export type MaxVisibleCount = 1 | 2 | 4 | 6 | 8 | 'unlimited'
-export type CasualVisitCadence = 'off' | 'quick' | 'short' | 'medium'
+export type CasualVisitCadence = WhaleProfile['casualVisit']
 export type ActiveCasualVisitCadence = Exclude<CasualVisitCadence, 'off'>
 export interface CustomImageAsset { readonly dataUrl: string; readonly name: string }
 
@@ -24,26 +26,25 @@ export const CASUAL_VISIT_RANGES_MS: Record<ActiveCasualVisitCadence, readonly [
   medium: [12 * 60_000, 30 * 60_000],
 }
 
-export interface WhalePreferences {
-  readonly skin: WhaleSkin
+export type DevicePreferences = {
+  readonly skin: 'custom' | null
   readonly sizePercent: WhaleSize
   readonly customImage: CustomImageAsset | null
   readonly zone: WaterZone
   readonly dragOverridesZone: boolean
   readonly maxVisible: MaxVisibleCount
   readonly soundEnabled: boolean
-  readonly sizeJitter: boolean
-  readonly onlyOtherSessions: boolean
-  readonly suppressAutoExpand: boolean
-  readonly casualVisit: CasualVisitCadence
-  readonly singleVisitor: boolean
+}
+
+export interface WhalePreferences extends Omit<WhaleProfile, 'skin'>, Omit<DevicePreferences, 'skin'> {
+  readonly skin: WhaleSkin
 }
 
 export type PreferenceKey = keyof WhalePreferences
 export type CustomImageError = 'invalidFormat' | 'tooLarge' | 'unsafeSvg' | 'readFailed' | 'saveFailed'
 export type CustomImageResult = { readonly ok: true; readonly asset: CustomImageAsset } | { readonly ok: false; readonly error: CustomImageError }
 
-export const PREF_KEYS: Record<PreferenceKey, string> = {
+const DEVICE_KEYS: Record<keyof DevicePreferences, string> = {
   skin: 'dsh.whale-post.skin.v1',
   sizePercent: 'dsh.whale-post.size-percent.v1',
   customImage: 'dsh.whale-post.custom-image.v1',
@@ -51,6 +52,10 @@ export const PREF_KEYS: Record<PreferenceKey, string> = {
   dragOverridesZone: 'dsh.whale-post.drag-overrides-zone.v1',
   maxVisible: 'dsh.whale-post.max-visible.v1',
   soundEnabled: 'dsh.whale-post.sound-enabled.v1',
+}
+
+export const PREF_KEYS: Record<PreferenceKey, string> = {
+  ...DEVICE_KEYS,
   sizeJitter: 'dsh.whale-post.size-jitter.v1',
   onlyOtherSessions: 'dsh.whale-post.only-other-sessions.v1',
   suppressAutoExpand: 'dsh.whale-post.suppress-auto-expand.v1',
@@ -59,18 +64,13 @@ export const PREF_KEYS: Record<PreferenceKey, string> = {
 }
 
 export const DEFAULT_PREFERENCES: WhalePreferences = {
-  skin: 'whale-girl',
+  ...PROFILE_DEFAULTS,
   sizePercent: 100,
   customImage: null,
   zone: 'margin',
   dragOverridesZone: false,
   maxVisible: 4,
   soundEnabled: true,
-  sizeJitter: false,
-  onlyOtherSessions: false,
-  suppressAutoExpand: true,
-  casualVisit: 'off',
-  singleVisitor: true,
 }
 
 const MIME_BY_EXT: Record<string, string> = {
@@ -160,12 +160,7 @@ export async function prepareCustomImage(
   return isValidCustomImageAsset(asset) ? { ok: true, asset } : { ok: false, error: 'invalidFormat' }
 }
 
-export interface PreferencesStore {
-  getSnapshot(): WhalePreferences
-  subscribe(listener: () => void): () => void
-  set<K extends PreferenceKey>(key: K, value: WhalePreferences[K]): boolean
-  dispose(): void
-}
+export type PreferencesStore = ReturnType<typeof createPreferencesStore>
 
 const MAX_VISIBLE_VALUES = new Set<MaxVisibleCount>([1, 2, 4, 6, 8, 'unlimited'])
 
@@ -191,30 +186,101 @@ const customImageCodec: PreferenceCodec<CustomImageAsset | null> = {
   validate: value => value === null || isValidCustomImageAsset(value),
 }
 
-const PREF_CODECS = {
-  skin: enumPreferenceCodec(['sticker-whale', 'whale-girl', 'custom'], DEFAULT_PREFERENCES.skin),
+const DEVICE_CODECS = {
+  skin: {
+    parse: raw => raw === 'custom' ? 'custom' : null,
+    format: value => value,
+  } satisfies PreferenceCodec<DevicePreferences['skin']>,
   sizePercent: jsonPreferenceCodec(raw => WHALE_SIZES.find(size => size === raw) ?? DEFAULT_PREFERENCES.sizePercent),
   customImage: customImageCodec,
   zone: enumPreferenceCodec(['margin', 'free', 'dock'], DEFAULT_PREFERENCES.zone),
   dragOverridesZone: booleanPreferenceCodec(DEFAULT_PREFERENCES.dragOverridesZone, 'binary'),
   maxVisible: maxVisibleCodec,
   soundEnabled: booleanPreferenceCodec(DEFAULT_PREFERENCES.soundEnabled, 'binary'),
-  sizeJitter: booleanPreferenceCodec(DEFAULT_PREFERENCES.sizeJitter, 'binary'),
-  onlyOtherSessions: booleanPreferenceCodec(DEFAULT_PREFERENCES.onlyOtherSessions, 'binary'),
-  suppressAutoExpand: booleanPreferenceCodec(DEFAULT_PREFERENCES.suppressAutoExpand, 'binary'),
-  casualVisit: enumPreferenceCodec(['off', 'quick', 'short', 'medium'], DEFAULT_PREFERENCES.casualVisit),
-  singleVisitor: booleanPreferenceCodec(DEFAULT_PREFERENCES.singleVisitor, 'binary'),
 } as const
 
+function binary(raw: string | null) {
+  if (raw === '1' || raw === 'true') return true
+  if (raw === '0' || raw === 'false') return false
+  return undefined
+}
+
 export function createPreferencesStore(
+  form: ProfileForm<WhaleProfile>,
   storage?: Storage | null,
   target?: StorageEventTargetLike | null,
-): PreferencesStore {
-  return createKeyedPreferencesStore<{ [K in PreferenceKey]: WhalePreferences[K] }>({
-    keys: PREF_KEYS,
-    codecs: PREF_CODECS,
-    storage,
-    target,
-    onWriteFailure: 'temporary',
+) {
+  function field<K extends keyof WhaleProfile>(
+    key: K, validate: (value: unknown) => value is WhaleProfile[K],
+  ) {
+    const defaultValue = PROFILE_DEFAULTS[key]
+    const readLegacy = () => {
+      const raw = resolveLocalStorage(storage)?.getItem(PREF_KEYS[key]) ?? null
+      const value = typeof defaultValue === 'boolean' ? binary(raw) : raw
+      return validate(value) ? value : undefined
+    }
+    return {
+      defaultValue, validate, readLegacy,
+      clearLegacy(value: WhaleProfile[K]) {
+        if (readLegacy() === value) resolveLocalStorage(storage)?.removeItem?.(PREF_KEYS[key])
+      },
+    }
+  }
+
+  const isBoolean = (value: unknown) => typeof value === 'boolean'
+  const profile = createProfilePreferences<WhaleProfile>(form, {
+    skin: field('skin', (v): v is WhaleProfile['skin'] => BUILT_IN_SKINS.some(skin => skin === v)),
+    sizeJitter: field('sizeJitter', isBoolean),
+    onlyOtherSessions: field('onlyOtherSessions', isBoolean),
+    suppressAutoExpand: field('suppressAutoExpand', isBoolean),
+    casualVisit: field('casualVisit', (v): v is CasualVisitCadence => CADENCES.some(cadence => cadence === v)),
+    singleVisitor: field('singleVisitor', isBoolean),
   })
+  const device = createKeyedPreferencesStore<DevicePreferences>({
+    keys: DEVICE_KEYS, codecs: DEVICE_CODECS, storage, target, onWriteFailure: 'temporary',
+  })
+
+  // Keep one stable snapshot for the overlay, including when only the local override changes.
+  const merge = (): WhalePreferences => {
+    const shared = profile.getSnapshot()
+    const local = device.getSnapshot()
+    return { ...shared, ...local, skin: local.skin ?? shared.skin }
+  }
+  const getStatus = () => {
+    const { status } = form.getSnapshot()
+    return status === 'ready' && !profile.isReady() ? 'loading' : status
+  }
+  const listeners = new Set<() => void>()
+  let current = merge()
+  let status = getStatus()
+  const refresh = () => {
+    current = merge()
+    status = getStatus()
+    notifyPreferenceListeners(listeners)
+  }
+  profile.subscribe(refresh)
+  device.subscribe(refresh)
+  // Loading → unavailable can leave both the values and writability unchanged.
+  const stopStatus = form.subscribe(() => { if (getStatus() !== status) refresh() })
+  return {
+    device, profile,
+    status: () => status,
+    getSnapshot: () => current,
+    subscribe(listener: () => void) {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+    async saveSkin(next: WhaleSkin) {
+      if (next === 'custom') return device.set('skin', next)
+      const custom = current.skin === 'custom'
+      if (!await profile.set('skin', next)) return false
+      return !custom || device.set('skin', null)
+    },
+    dispose() {
+      stopStatus()
+      listeners.clear()
+      profile.dispose()
+      device.dispose()
+    },
+  }
 }

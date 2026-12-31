@@ -1,6 +1,7 @@
-import { withKnobsLabels } from '@miorin/dsh-plugin-knobs-ui'
+import { withKnobsLabels, type KnobsFeedbackKey } from '@miorin/dsh-plugin-knobs-ui'
+import { ENTRY_ID as NS } from '../lib/profile.js'
 
-export const NS = 'dsh-whale-post'
+export { NS }
 
 const EN = {
   heading: 'Whale post',
@@ -45,7 +46,8 @@ const EN = {
   casualVisitSummonQueued: 'Queued — leave Plugins to see it',
   singleVisitor: 'Single visiting whale',
   singleVisitorHint: 'Keep at most one casual whale on screen at once; turn off to let them keep surfacing up to the cap.',
-  saveFailed: 'Could not save this preference in browser storage.',
+  localSaveFailed: 'Could not save this preference in browser storage.',
+  deviceNote: 'Custom characters, size, water zone, manual placement, whale limit and sound stay in this browser.',
   dismissWhale: 'Dive for now (keeps request in Activity hub)',
   visitorHoverHint: 'Click to pet · Double-click to pat · Right-click to dive',
   visitorAriaLabel: 'Visiting whale, click to pet, double-click to pat, right-click to dive',
@@ -58,7 +60,7 @@ const EN = {
 } as const
 
 type OwnLabelKey = keyof typeof EN
-export type LabelKey = OwnLabelKey | 'localOnly'
+export type LabelKey = OwnLabelKey | KnobsFeedbackKey
 export type LocaleCode = 'en' | 'zh' | 'ja' | 'de' | 'es' | 'fr' | 'pt' | 'ru'
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
@@ -101,7 +103,8 @@ export const LABELS: Record<LocaleCode, Record<LabelKey, string>> = withKnobsLab
     casualVisitSummonHint: '预约一次冒头，退出插件页后即可看到',
     casualVisitSummonQueued: '已招呼，退出插件页后即可看到',
     singleVisitor: '唯一自由冒头鲸鱼', singleVisitorHint: '开启时同一时间仅保留一只自由冒头的小鲸鱼；关闭后会持续冒出，直到触及同屏上限。',
-    saveFailed: '未能保存到浏览器本地存储，刷新后可能恢复默认设置。',
+    localSaveFailed: '未能保存到浏览器本地存储，刷新后可能恢复默认设置。',
+    deviceNote: '自定义形象、基础大小、水域、手动摆放、同屏上限和音效仅保存在当前浏览器。',
     dismissWhale: '先潜下去（请求仍保留在侧栏中控台）',
     visitorHoverHint: '单击摸摸 · 双击拍拍 · 右键潜下去',
     visitorAriaLabel: '透气小鲸鱼，单击摸摸，双击拍拍，右键潜下去',
@@ -143,7 +146,8 @@ export const LABELS: Record<LocaleCode, Record<LabelKey, string>> = withKnobsLab
     casualVisitSummonHint: '1 回呼び出します（プラグイン画面を閉じると表示）',
     casualVisitSummonQueued: '予約しました（プラグイン画面を閉じると表示）',
     singleVisitor: '自由浮上クジラを1匹に限定', singleVisitorHint: 'オンの間は自由に顔を出すクジラを常に1匹に保ちます。オフにすると同時表示数の上限まで次々と浮上します。',
-    saveFailed: 'ブラウザのローカルストレージに保存できませんでした。',
+    localSaveFailed: 'ブラウザのローカルストレージに保存できませんでした。',
+    deviceNote: 'カスタム画像とその選択、基本サイズ、水域、手動配置、表示数の上限、効果音はこのブラウザだけに保存されます。',
     dismissWhale: 'いったん潜らせる（依頼はハブに残ります）',
     visitorHoverHint: 'クリックでなでる · ダブルクリックでぽんぽん · 右クリックで潜る',
     visitorAriaLabel: '遊びに来たクジラ、クリックでなで、ダブルクリックでぽんぽん、右クリックで潜る',
@@ -185,7 +189,8 @@ export const LABELS: Record<LocaleCode, Record<LabelKey, string>> = withKnobsLab
     casualVisitSummonHint: 'Einmal rufen — erscheint nach Verlassen der Plugins-Seite',
     casualVisitSummonQueued: 'Vorgemerkt — erscheint nach Verlassen der Plugins-Seite',
     singleVisitor: 'Nur ein freier Besuchswal', singleVisitorHint: 'Lässt höchstens einen zufälligen Wal gleichzeitig auftauchen; ausgeschaltet erscheinen immer weitere bis zum Limit.',
-    saveFailed: 'Diese Einstellung konnte nicht im Browserspeicher gesichert werden.',
+    localSaveFailed: 'Diese Einstellung konnte nicht im Browserspeicher gesichert werden.',
+    deviceNote: 'Eigene Figuren, Grundgröße, Wasserzone, manuelle Platzierung, Höchstzahl und Ton bleiben in diesem Browser.',
     dismissWhale: 'Vorerst abtauchen (Anfrage bleibt in der Aktivitätszentrale)',
     visitorHoverHint: 'Klick: streicheln · Doppelklick: tätscheln · Rechtsklick: abtauchen',
     visitorAriaLabel: 'Besuchswal, Klick zum Streicheln, Doppelklick zum Tätscheln, Rechtsklick zum Abtauchen',
@@ -227,7 +232,8 @@ export const LABELS: Record<LocaleCode, Record<LabelKey, string>> = withKnobsLab
     casualVisitSummonHint: 'Llamar una vez — aparecerá al salir de Complementos',
     casualVisitSummonQueued: 'En espera — salga de Complementos para verla',
     singleVisitor: 'Ballena visitante única', singleVisitorHint: 'Mantiene como máximo una ballena aleatoria en pantalla; al desactivarlo seguirán saliendo hasta alcanzar el límite.',
-    saveFailed: 'No se pudo guardar esta preferencia en el navegador.',
+    localSaveFailed: 'No se pudo guardar esta preferencia en el navegador.',
+    deviceNote: 'El personaje personalizado, el tamaño base, la zona, la posición manual, el límite de ballenas y el sonido se guardan en este navegador.',
     dismissWhale: 'Sumergir por ahora (la solicitud sigue en el centro)',
     visitorHoverHint: 'Clic: acariciar · Doble clic: palmadita · Clic der.: sumergir',
     visitorAriaLabel: 'Ballena de visita, clic para acariciar, doble clic para dar palmaditas, clic derecho para sumergir',
@@ -269,7 +275,8 @@ export const LABELS: Record<LocaleCode, Record<LabelKey, string>> = withKnobsLab
     casualVisitSummonHint: 'Appeler une fois — visible en quittant Plugins',
     casualVisitSummonQueued: 'Prêt — quittez Plugins pour la voir',
     singleVisitor: 'Baleine libre unique', singleVisitorHint: 'Garde au plus une baleine de passage à l’écran ; désactivé, elles continuent de surgir jusqu’à la limite.',
-    saveFailed: 'Impossible d’enregistrer cette préférence dans le navigateur.',
+    localSaveFailed: 'Impossible d’enregistrer cette préférence dans le navigateur.',
+    deviceNote: 'Le personnage personnalisé, la taille de base, la zone, le placement manuel, la limite de baleines et le son restent dans ce navigateur.',
     dismissWhale: 'Plonger pour l’instant (la demande reste dans le centre)',
     visitorHoverHint: 'Clic : caresser · Double-clic : tapoter · Clic droit : plonger',
     visitorAriaLabel: 'Baleine de passage, clic pour caresser, double-clic pour tapoter, clic droit pour plonger',
@@ -311,7 +318,8 @@ export const LABELS: Record<LocaleCode, Record<LabelKey, string>> = withKnobsLab
     casualVisitSummonHint: 'Chamar uma vez — aparece ao sair de Plug-ins',
     casualVisitSummonQueued: 'Agendado — saia de Plug-ins para ver',
     singleVisitor: 'Baleia livre única', singleVisitorHint: 'Mantém no máximo uma baleia aleatória por vez; ao desativar, elas continuam surgindo até atingir o limite.',
-    saveFailed: 'Não foi possível salvar esta preferência no navegador.',
+    localSaveFailed: 'Não foi possível salvar esta preferência no navegador.',
+    deviceNote: 'O personagem personalizado, o tamanho base, a zona, a posição manual, o limite de baleias e o som ficam neste navegador.',
     dismissWhale: 'Mergulhar por enquanto (o pedido continua na central)',
     visitorHoverHint: 'Clique: carinho · Duplo clique: tapinha · Botão dir.: mergulhar',
     visitorAriaLabel: 'Baleia de visita, clique para carinho, duplo clique para tapinha, botão direito para mergulhar',
@@ -353,7 +361,8 @@ export const LABELS: Record<LocaleCode, Record<LabelKey, string>> = withKnobsLab
     casualVisitSummonHint: 'Позвать один раз — появится после выхода из «Плагинов»',
     casualVisitSummonQueued: 'Готово — закройте «Плагины», чтобы увидеть',
     singleVisitor: 'Только один гостевой кит', singleVisitorHint: 'Оставляет на экране не более одного случайного кита; если выключить, они будут всплывать до лимита.',
-    saveFailed: 'Не удалось сохранить настройку в локальном хранилище браузера.',
+    localSaveFailed: 'Не удалось сохранить настройку в локальном хранилище браузера.',
+    deviceNote: 'Свой персонаж, базовый размер, зона, ручное размещение, лимит китов и звук сохраняются только в этом браузере.',
     dismissWhale: 'Нырнуть пока (запрос останется в центре активности)',
     visitorHoverHint: 'Клик: погладить · Двойной: похлопать · ПКМ: нырнуть',
     visitorAriaLabel: 'Гостевой кит, клик чтобы погладить, двойной клик чтобы похлопать, ПКМ чтобы нырнуть',
