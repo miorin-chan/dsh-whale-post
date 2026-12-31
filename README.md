@@ -17,8 +17,10 @@ Hover to peek, click to open the exact native Activity hub panel in place, and w
 
 Open the **Whale post** detail page in **Plugins** to customize:
 
-- **Character**: switch between two built-in original 3× transparent sprites (**Whale girl** by default,
-  or **Paper whale**), or switch to **Custom** to import a local PNG, WebP, GIF, or SVG stored solely in your browser.
+- **Character**: switch between two built-in original transparent vector SVG sprites (**Whale girl** by default,
+  paired with a lightweight `112×112` underwater refraction image, or **Paper whale**), or switch to **Custom**
+  to import a local PNG, WebP, GIF, or SVG stored solely in your browser (large static rasters downscale to `512 px`,
+  falling back to `256 px` if needed for storage headroom).
 - Drag **Whale size** from `50%` to `200%` and release to save.
   The center restores the default `100%`.
   **Subtle size variation** applies to each whale relative to this setting.

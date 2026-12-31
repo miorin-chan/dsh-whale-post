@@ -61,7 +61,7 @@ Client 注册 `shell.overlay`（`order: 95`）与 `plugins.bundle.config` 两个
   通过 `storage` 事件同步同一浏览器的标签页。
   `dsh.whale-post.skin.v1` 仅用 `custom` 覆盖共享形象，用户切回内置形象时，等 Host 保存成功再解除覆盖。
   导入本机图片时校验白名单 MIME、文件大小与 SVG 安全规则（拒绝脚本与事件属性），保留动图 GIF 原帧，
-  按需缩放静态大图，不上传网络。
+  静态大图优先按最长边 `512 px` 缩放并在超出存储上限时回退 `256 px`，不上传网络。
 - **水面状态持久化（`pond-storage.ts`）**：
   使用版本化键 `dsh.whale-post.pond-state.v1` 保存全部非退场小鲸鱼的 `kind`（仅 `'request' | 'visitor'`）、
 `key`、`slot`（`x`、`y`、`offsetX`、`facing`）、`scale`、`spacing`、`pinnedByUser`、
@@ -119,7 +119,10 @@ Client 注册 `shell.overlay`（`order: 95`）与 `plugins.bundle.config` 两个
   ① 精灵阴影与自定义白边统一放在动画子树之外的静止 `.dwp-clip` 上（CSS 先应用 `filter` 再裁 `clip-path`，
   阴影仍在水线处切齐），不给 `.dwp-sprite` 及 `.dwp-body` 后代添加 `filter`；
   ② `.dwp-clip` 内位于 `.dwp-body` 之下的常驻非平移变换层（现为 `.dwp-hover-layer` 与 `.dwp-clip .dwp-flip`，
-  以及后续新增的同类层）必须保留 `will-change: transform`（水下 `.dwp-submerged` 本就带模糊折射，不额外提升）。
+  以及后续新增的同类层）必须保留 `will-change: transform`（水下 `.dwp-submerged` 本就带模糊折射，不额外提升）；
+  ③ 内置角色采用无 `<filter>` 矢量 SVG（`sprites.ts`），「小鲸鱼娘」水上保持 `220×220` 矢量主图与眼窝裁切三态叠层，
+  水下折射与倒影绑定 `112×112` 预栅格化 Sharp-YUV WebP（`WHALE_GIRL_SUBMERGED_SPRITE`），
+  避免 `#dwp-refract` 逐帧光栅化大量渐变路径。
 
 ## 验证命令
 

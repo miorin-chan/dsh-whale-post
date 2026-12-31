@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { statSync } from 'node:fs'
 import { test, type TestContext } from 'node:test'
 import React, { act } from 'react'
 import {
@@ -4046,4 +4047,98 @@ test('PondOverlay defers cold-load persisted visitor restoration while fullscree
   assert.equal(restored.getAttribute('data-facing'), 'right')
 
   h2.host.remove()
+})
+
+test('built-in vector SVG sprites isolate underwater raster source and stay within bundle budget', async t => {
+  const decodeDataSvg = (uri: string): string => {
+    assert.ok(uri.startsWith('data:image/svg+xml;utf8,'), `expected utf8 SVG data URI, got ${uri.slice(0, 40)}`)
+    return decodeURIComponent(uri.slice('data:image/svg+xml;utf8,'.length))
+  }
+  for (const [name, uri] of [
+    ['WHALE_GIRL_SPRITE', plugin.WHALE_GIRL_SPRITE],
+    ['STICKER_WHALE_SPRITE', plugin.STICKER_WHALE_SPRITE],
+    ['WHALE_GIRL_EYES.half', plugin.WHALE_GIRL_EYES.half],
+    ['WHALE_GIRL_EYES.closed', plugin.WHALE_GIRL_EYES.closed],
+    ['WHALE_GIRL_EYES.happy', plugin.WHALE_GIRL_EYES.happy],
+  ] as const) {
+    const svg = decodeDataSvg(uri)
+    assert.ok(plugin.validateSvgText(svg), `${name} must satisfy validateSvgText`)
+    assert.ok(!/<(?:filter|feMorphology)\b/i.test(svg), `${name} must not use runtime SVG filters`)
+  }
+  assert.ok(plugin.WHALE_GIRL_SUBMERGED_SPRITE.startsWith('data:image/webp;base64,'))
+  assert.ok(plugin.WHALE_GIRL_SUBMERGED_SPRITE.length < 12_000)
+
+  const clientBytes = statSync(new URL('../client.js', import.meta.url)).size
+  assert.ok(clientBytes <= 235_000, `client.js grew to ${clientBytes} bytes (budget 235000)`)
+
+  const { container, render, connect } = mountPond(t, [makeRow('svg-1')])
+  await render(null)
+  await connect()
+
+  const above = () => container.querySelector<HTMLImageElement>('.dwp-clip .dwp-sprite')!.getAttribute('src')
+  const subBody = () => container.querySelector<HTMLImageElement>('.dwp-sub-body')!.getAttribute('src')
+  const subRefl = () => container.querySelector<HTMLImageElement>('.dwp-sub-refl')!.getAttribute('src')
+
+  assert.equal(above(), plugin.WHALE_GIRL_SPRITE)
+  assert.equal(subBody(), plugin.WHALE_GIRL_SUBMERGED_SPRITE)
+  assert.equal(subRefl(), plugin.WHALE_GIRL_SUBMERGED_SPRITE)
+
+  await act(async () => {
+    container.querySelectorAll<HTMLButtonElement>('[data-dsh-whale-skin] [role="tab"]')[1]!.click()
+  })
+  assert.equal(above(), plugin.STICKER_WHALE_SPRITE)
+  assert.equal(subBody(), plugin.STICKER_WHALE_SPRITE)
+  assert.equal(subRefl(), plugin.STICKER_WHALE_SPRITE)
+})
+
+test('prepareCustomImage downscales large rasters to 512px max edge and falls back to 256px when over storage cap', async t => {
+  installDomEnvironment(t)
+  const prevImage = globalThis.Image
+  const proto = window.HTMLCanvasElement.prototype
+  const prevGetContext = proto.getContext
+  const prevToDataURL = proto.toDataURL
+  const recorded: Array<{ w: number; h: number }> = []
+  let outputFor = (w: number, _h: number) => `data:image/webp;base64,${'A'.repeat(w === 512 ? 120_000 : 80_000)}`
+
+  class MockImage {
+    naturalWidth = 1024
+    naturalHeight = 800
+    width = 1024
+    height = 800
+    onload: (() => void) | null = null
+    onerror: (() => void) | null = null
+    set src(_val: string) {
+      queueMicrotask(() => this.onload?.())
+    }
+  }
+  globalThis.Image = MockImage as unknown as typeof Image
+  proto.getContext = (() => ({ drawImage() {} })) as unknown as typeof proto.getContext
+  proto.toDataURL = function (this: HTMLCanvasElement) {
+    recorded.push({ w: this.width, h: this.height })
+    return outputFor(this.width, this.height)
+  }
+  t.after(() => {
+    globalThis.Image = prevImage
+    proto.getContext = prevGetContext
+    proto.toDataURL = prevToDataURL
+  })
+
+  const rawPng = new Uint8Array(450_000)
+  const file = { name: 'big.png', type: 'image/png', size: rawPng.byteLength, arrayBuffer: async () => rawPng.buffer }
+
+  const fit512 = await plugin.prepareCustomImage(file)
+  assert.equal(fit512.ok, true)
+  assert.deepEqual(recorded, [{ w: 512, h: 400 }])
+
+  recorded.length = 0
+  outputFor = (w) => `data:image/webp;base64,${'A'.repeat(w === 512 ? 580_000 : 120_000)}`
+  const fallback256 = await plugin.prepareCustomImage(file)
+  assert.equal(fallback256.ok, true)
+  assert.deepEqual(recorded, [{ w: 512, h: 400 }, { w: 256, h: 200 }])
+
+  recorded.length = 0
+  outputFor = (w) => `data:image/webp;base64,${'A'.repeat(w === 512 ? 580_000 : 570_000)}`
+  const tooBig = await plugin.prepareCustomImage(file)
+  assert.deepEqual(tooBig, { ok: false, error: 'tooLarge' })
+  assert.deepEqual(recorded, [{ w: 512, h: 400 }, { w: 256, h: 200 }])
 })

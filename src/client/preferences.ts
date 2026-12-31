@@ -81,7 +81,8 @@ const ALLOWED_MIMES = new Set(Object.values(MIME_BY_EXT))
 const SAFE_DATA_URL_RE = /^data:image\/(?:png|webp|gif|jpeg|svg\+xml);base64,[A-Za-z0-9+/=]+$/
 const MAX_RAW_BYTES = 2 * 1024 * 1024
 const MAX_DATA_URL_LEN = 560_000
-const MAX_RASTER_EDGE = 256
+export const MAX_RASTER_EDGE = 512
+const FALLBACK_RASTER_EDGE = 256
 
 export function isValidCustomImageAsset(v: unknown): v is CustomImageAsset {
   if (typeof v !== 'object' || v === null) return false
@@ -105,7 +106,7 @@ function bytesToBase64(bytes: Uint8Array): string {
   return btoa(bin)
 }
 
-function downscaleRaster(dataUrl: string): Promise<string | null> {
+function downscaleRaster(dataUrl: string, maxEdge = MAX_RASTER_EDGE): Promise<string | null> {
   if (typeof document === 'undefined' || typeof Image === 'undefined') return Promise.resolve(null)
   return new Promise((resolve) => {
     const img = new Image()
@@ -114,7 +115,7 @@ function downscaleRaster(dataUrl: string): Promise<string | null> {
         const w = img.naturalWidth || img.width
         const h = img.naturalHeight || img.height
         if (w <= 0 || h <= 0) return resolve(null)
-        const scale = Math.min(1, MAX_RASTER_EDGE / Math.max(w, h))
+        const scale = Math.min(1, maxEdge / Math.max(w, h))
         const canvas = document.createElement('canvas')
         canvas.width = Math.max(1, Math.round(w * scale))
         canvas.height = Math.max(1, Math.round(h * scale))
@@ -149,10 +150,15 @@ export async function prepareCustomImage(
   }
 
   let dataUrl = `data:${mime};base64,${bytesToBase64(bytes)}`
-  // Preserve animated GIFs and vector SVGs; downscale large static rasters for localStorage headroom.
+  // Preserve animated GIFs and vector SVGs; downscale large static rasters to 512px (falling back to 256px for localStorage headroom).
   if ((mime === 'image/png' || mime === 'image/jpeg' || mime === 'image/webp') && dataUrl.length > 160_000) {
-    const shrunk = await downscaleRaster(dataUrl)
+    const rawDataUrl = dataUrl
+    const shrunk = await downscaleRaster(rawDataUrl, MAX_RASTER_EDGE)
     if (shrunk && shrunk.length < dataUrl.length) dataUrl = shrunk
+    if (dataUrl.length > MAX_DATA_URL_LEN) {
+      const fallback = await downscaleRaster(rawDataUrl, FALLBACK_RASTER_EDGE)
+      if (fallback && fallback.length < dataUrl.length) dataUrl = fallback
+    }
   }
   if (dataUrl.length > MAX_DATA_URL_LEN) return { ok: false, error: 'tooLarge' }
 

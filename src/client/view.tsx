@@ -854,8 +854,8 @@ function WhaleAvatar({ whale, prefs, geom, lifecycle, phrasesService, t, onActiv
               <div className="dwp-hover-layer">
                 <div className="dwp-tap-layer" data-tapping={tapping || undefined} data-react={reactAnim ?? undefined}>
                   <div className="dwp-flip">
-                    <img className="dwp-sub-body" src={sprite.src} alt="" draggable={false} />
-                    <img className="dwp-sub-refl" src={sprite.src} alt="" draggable={false} />
+                    <img className="dwp-sub-body" src={sprite.submergedSrc} alt="" draggable={false} />
+                    <img className="dwp-sub-refl" src={sprite.submergedSrc} alt="" draggable={false} />
                   </div>
                 </div>
               </div>
