@@ -2915,6 +2915,9 @@ test('opening Session Panel slides existing & user-pinned whales aside in margin
   const whaleATall = life.getSnapshot().whales.find(w => w.key === rowA.key)!
   assert.equal(plugin.insideObstacle(whaleATall.slot, tallOpenGeom.asideObstacle), false)
   assert.ok(whaleATall.slot.x < tallOpenGeom.contentLeft, `full-height panel sends margin whale to left gutter (got x=${whaleATall.slot.x})`)
+  life.relayout(closedGeom, 'margin')
+  assert.deepEqual(life.getSnapshot().whales.find(w => w.key === rowA.key)!.slot, plugin.toSlot(1280, 180, closedGeom),
+    'A → B → A restores the original side and height after multiple panel sizes')
   life.dispose()
 
   // 2) In free mode, opening Session Panel leaves whales untouched; switching from free -> dock yields pinned whale
@@ -2931,9 +2934,77 @@ test('opening Session Panel slides existing & user-pinned whales aside in margin
   freeLife.dispose()
 })
 
+test('a visitor keeps its preferred spot through a restart during avoidance until dragged elsewhere', t => {
+  const storage = makeMemoryStorage()
+  const open = () => plugin.createWhaleLifecycle({ persistence: plugin.createPondStateStore(storage) })
+  const a = WIDE_GEOM
+  const b = { ...a, asideObstacle: { left: 1160, top: 100, right: 1420, bottom: 370 } }
+  const input = { feed: null, prefs: plugin.DEFAULT_PREFERENCES, geom: a, currentSessionId: undefined }
+  const first = open()
+  first.sync(input)
+  first.summonVisitor({ x: 1310, y: 260 })
+  const { key, slot } = first.getSnapshot().whales[0]
+  first.relayout(b, 'margin')
+  first.sync({ ...input, geom: b })
+  first.dispose()
+
+  const reopened = open()
+  t.after(() => reopened.dispose())
+  reopened.sync({ ...input, geom: b })
+  const position = () => reopened.getSnapshot().whales[0].slot
+  assert.ok(!plugin.insideObstacle(position(), b.asideObstacle))
+  reopened.relayout(a, 'margin')
+  assert.deepEqual(position(), slot)
+  reopened.relayout(b, 'margin')
+  reopened.moveWhale(key, { x: 380, y: 540 }, b, false)
+  reopened.relayout(a, 'margin')
+  assert.deepEqual(position(), plugin.toSlot(380, 540, a))
+})
+
+test('a displaced whale waits for a new occupant to move away before returning', t => {
+  const life = plugin.createWhaleLifecycle()
+  t.after(() => life.dispose())
+  const request = makeRow('waiting')
+  const a = WIDE_GEOM
+  const b = { ...a, safeBottom: 480 }
+  const input = { feed: makeFeed([request]), prefs: plugin.DEFAULT_PREFERENCES, geom: a, currentSessionId: undefined }
+  life.sync(input)
+  const home = { x: 380, y: 610 }
+  life.moveWhale(request.key, home, a, false)
+  life.relayout(b, 'margin')
+  life.sync({ ...input, geom: b, feed: makeFeed([makeRow(request.item.id, { active: true })]) })
+  life.relayout(a, 'margin')
+  life.summonVisitor({ x: 1310, y: 260 })
+  const visitor = life.getSnapshot().whales.find(w => w.kind === 'visitor')!
+  const point = (key: string) => life.getSnapshot().whales.find(w => w.key === key)!.slot
+  life.moveWhale(visitor.key, home, a, false)
+  life.sync(input)
+  life.relayout({ ...a, safeTop: 100 }, 'margin')
+  assert.deepEqual(point(visitor.key), plugin.toSlot(home.x, home.y, a))
+  assert.notDeepEqual(point(request.key), point(visitor.key))
+  life.moveWhale(visitor.key, { x: 1310, y: 260 }, a, false)
+  assert.deepEqual(point(request.key), plugin.toSlot(home.x, home.y, a))
+})
+
+test('a dialog holds its temporary spot until closing after the original spot clears', t => {
+  const life = plugin.createWhaleLifecycle()
+  t.after(() => life.dispose())
+  const row = makeRow('dialog')
+  const a = WIDE_GEOM
+  const b = { ...a, safeBottom: 480 }
+  const input = { feed: makeFeed([row]), prefs: plugin.DEFAULT_PREFERENCES, geom: a, currentSessionId: undefined }
+  life.sync(input)
+  life.moveWhale(row.key, { x: 380, y: 610 }, a, false)
+  life.relayout(b, 'margin')
+  life.sync({ ...input, geom: b, feed: makeFeed([makeRow(row.item.id, { active: true })]) })
+  life.relayout(a, 'margin')
+  assert.equal(life.getSnapshot().whales[0].slot.y, 480)
+  life.sync(input)
+  assert.equal(life.getSnapshot().whales[0].slot.y, 610)
+})
+
 test('PondOverlay automatically observes live conversation.chat.aside mount/unmount in React', async test => {
-  const row = makeRow('obs-1')
-  const { container, render, connect, tick } = mountPond(test, [row])
+  const { container, render, connect, tick, select } = mountPond(test, [], SEEDED_LEFT_POND_STORAGE())
   const doc = container.ownerDocument
   Object.defineProperty(doc.defaultView!, 'innerWidth', { value: 1440, configurable: true })
   Object.defineProperty(doc.defaultView!, 'innerHeight', { value: 900, configurable: true })
@@ -2971,6 +3042,7 @@ test('PondOverlay automatically observes live conversation.chat.aside mount/unmo
   }) as never
 
   await act(async () => {
+    select('sess-2')
     asideSlot.appendChild(panel)
     await Promise.resolve()
     await Promise.resolve()
@@ -2982,7 +3054,27 @@ test('PondOverlay automatically observes live conversation.chat.aside mount/unmo
     Math.hypot(movedLeft - startLeft, movedTop - startTop) >= 40,
     `whale automatically slides clear when Session Panel mounts (from ${startLeft},${startTop} to ${movedLeft},${movedTop})`,
   )
+  await act(async () => { select('sess-1'); panel.remove() })
+  await tick(20)
+  assert.equal(whaleEl.style.left, `${startLeft}px`)
+  assert.equal(whaleEl.style.top, `${startTop}px`)
   host.remove()
+})
+
+test('a dock whale returns to its original berth when the panel clears the waterline', t => {
+  const life = plugin.createWhaleLifecycle()
+  t.after(() => life.dispose())
+  const prefs = { ...plugin.DEFAULT_PREFERENCES, zone: 'dock' as const }
+  const a = WIDE_GEOM
+  const b = { ...a, asideObstacle: { left: 1160, top: 100, right: 1420, bottom: 900 } }
+  life.sync({ feed: null, prefs, geom: a, currentSessionId: undefined })
+  life.summonVisitor({ x: 1280, y: 655 })
+  const position = () => life.getSnapshot().whales[0].slot
+  const original = position()
+  life.relayout(b, 'dock')
+  assert.ok(!plugin.insideObstacle(position(), b.asideObstacle))
+  life.relayout(a, 'dock')
+  assert.deepEqual(position(), original)
 })
 
 test('dragOverridesZone defaults to false (enforcing zone & panel yield) and when enabled keeps manual placements pinned across zone/panel changes', async test => {
@@ -3113,12 +3205,12 @@ test('horizontal layout anchors whales outward from conversation center in absol
   assert.equal(byKey(rightFar.key).x, 1386)
   assert.equal(byKey(rightFar.key).offsetX, 1386 - 850)
 
-  // Closing sidebar moves inner whales back to their exact original pixels, and keeps wall-displaced whales rigidly shifted
+  // Closing the sidebar restores even the whales that hit a wall.
   life.relayout(sidebarClosed, 'margin')
   assert.equal(byKey(leftNear.key).x, 240)
   assert.equal(byKey(rightNear.key).x, 1200)
-  assert.equal(byKey(leftFar.key).x, 720 + (314 - 850))
-  assert.equal(byKey(rightFar.key).x, 720 + (1386 - 850))
+  assert.equal(byKey(leftFar.key).x, 100)
+  assert.equal(byKey(rightFar.key).x, 1340)
   life.dispose()
 
   // 2) Free mode also preserves exact absolute inter-whale horizontal spacing across sidebar toggle (no rubber-band squeeze)

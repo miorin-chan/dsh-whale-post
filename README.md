@@ -26,8 +26,9 @@ Open the **Whale post** detail page in **Plugins** to customize:
   **Margin** (empty strips beside the conversation, avoiding an open session panel,
   default), **Free** (anywhere safe on screen, without avoiding the session panel),
   or **Dock** (bottom-right waterline, also avoiding a tall session panel).
-  By default, manually dragged whales still obey the active water zone and glide aside when the session panel opens;
-  enable the override switch to let dragged whales stay wherever you drop them.
+  By default, whales glide aside for panels and return when their spot is safe and free again.
+  Dragging a whale gives it a new spot.
+  Enable the override to keep it where you drop it even when a panel opens.
 - **Simultaneous whales**: cap total visible whales (requests and normal whales alike) at `1`,
   `2`, `4` (default), `6`, `8`, or `∞` (with a playful tooltip revealing its actual cap of `16`;
   numeric caps stay at `2` max on narrow viewports); extra requests queue in FIFO order behind a bottom-right buoy.

@@ -2,7 +2,8 @@
 
 import type { ActivityFeedSnapshot, ActivityRow } from './hub-client.js'
 import {
-  allocateWhaleSlot, clampWhalePosition, effectiveMaxVisible, findReturnTarget, isAllowedRestPoint, MIN_WHALE_SPACING, toSlot,
+  allocateWhaleSlot, clampWhalePosition, contentCenterX, effectiveMaxVisible, findReturnTarget, isAllowedRestPoint,
+  MIN_WHALE_SPACING, toSlot,
   type Point, type PondGeometry, type WhaleAnchor, type WhaleSlot,
 } from './pond-layout.js'
 import {
@@ -174,6 +175,8 @@ export function createVisitorSignal(): VisitorSignal {
 interface LiveWhaleBase {
   readonly key: string
   phase: WhalePhase
+  /** Only deliberate placement changes the saved anchor. The visible slot may yield temporarily. */
+  preferredSlot: WhaleSlot
   slot: WhaleSlot
   scale: number
   spacing: number
@@ -294,11 +297,11 @@ export function createWhaleLifecycle(options: {
 
   const toPersisted = (w: LiveWhale): PersistedWhale => (w.kind === 'request'
     ? {
-        kind: 'request', key: w.key, slot: w.slot, scale: w.scale, spacing: w.spacing,
+        kind: 'request', key: w.key, slot: w.preferredSlot, scale: w.scale, spacing: w.spacing,
         pinnedByUser: w.pinnedByUser, interactedViaPond: w.interactedViaPond,
       }
     : {
-        kind: 'visitor', key: w.key, slot: w.slot, scale: w.scale, spacing: w.spacing,
+        kind: 'visitor', key: w.key, slot: w.preferredSlot, scale: w.scale, spacing: w.spacing,
         pinnedByUser: w.pinnedByUser, ...(w.summoned ? { summoned: true } : {}), petCount: w.petCount, patCount: w.patCount,
       })
 
@@ -327,12 +330,28 @@ export function createWhaleLifecycle(options: {
     })
   }
 
+  const preferredPoint = (preferred: WhaleSlot, geom: PondGeometry) => ({
+    x: contentCenterX(geom) + preferred.offsetX, y: preferred.y,
+  })
+  const projectSlot = (
+    w: Pick<LiveWhaleBase, 'key' | 'pinnedByUser' | 'preferredSlot' | 'spacing'>,
+    geom: PondGeometry, occupied: readonly WhaleAnchor[],
+    zone: WhalePreferences['zone'], override: boolean,
+  ): WhaleSlot => {
+    const { preferredSlot: preferred, spacing } = w
+    if (override && w.pinnedByUser) return toSlot(preferred.x, preferred.y, geom, true)
+    const target = preferredPoint(preferred, geom)
+    if (isAllowedRestPoint(target, geom, occupied, zone, false, spacing)) return toSlot(target.x, target.y, geom)
+    if (zone === 'dock' && !w.pinnedByUser) {
+      return allocateWhaleSlot({ key: w.key, zone, geom, occupied, pointer: null, spacing })
+    }
+    return clampWhalePosition(preferred, geom, occupied, zone, spacing)
+  }
+
   const projectRestored = (rec: PersistedWhale, geom: PondGeometry, occupied: readonly WhaleAnchor[], prefs: WhalePreferences) => {
     const scale = prefs.sizeJitter ? clampJitter(rec.scale, WHALE_SIZE_JITTER) : 1
     const spacing = prefs.sizeJitter ? clampJitter(rec.spacing, WHALE_SPACING_JITTER) : 1
-    const slot = prefs.dragOverridesZone && rec.pinnedByUser
-      ? toSlot(rec.slot.x, rec.slot.y, geom, true)
-      : clampWhalePosition(rec.slot, geom, occupied, prefs.zone, spacing)
+    const slot = projectSlot({ ...rec, preferredSlot: rec.slot, spacing }, geom, occupied, prefs.zone, prefs.dragOverridesZone)
     return { slot, scale, spacing }
   }
 
@@ -408,6 +427,28 @@ export function createWhaleLifecycle(options: {
     }, t.rippleDurations[kind]))
   }
 
+  const displayAt = (w: LiveWhale, next: WhaleSlot): boolean => {
+    const prev = w.slot
+    if (next.x === prev.x && next.y === prev.y && next.facing === prev.facing && next.offsetX === prev.offsetX) return false
+    w.slot = next
+    if (Math.hypot(next.x - prev.x, next.y - prev.y) >= 24) spawnRipple('wake', prev.x, prev.y)
+    return true
+  }
+
+  const isFixed = (w: LiveWhale, override: boolean) => w.phase === 'active' || isExiting(w.phase) || (override && w.pinnedByUser)
+  const displaced = (w: LiveWhale) => w.slot.offsetX !== w.preferredSlot.offsetX || w.slot.y !== w.preferredSlot.y
+
+  // A neighbour may vacate a preferred spot without triggering a layout event.
+  const returnDisplaced = (geom: PondGeometry, prefs: WhalePreferences) => {
+    for (const w of whales.values()) {
+      if (!displaced(w) || isFixed(w, prefs.dragOverridesZone)) continue
+      const target = preferredPoint(w.preferredSlot, geom)
+      if (isAllowedRestPoint(target, geom, liveOccupied(w.key), prefs.zone, false, w.spacing)) {
+        displayAt(w, toSlot(target.x, target.y, geom))
+      }
+    }
+  }
+
   const syncCounts = (params: SyncInput | null) => {
     if (!params?.feed) { queuedCount = 0; dismissedCount = 0; return }
     const { feed, prefs, currentSessionId } = params
@@ -448,6 +489,7 @@ export function createWhaleLifecycle(options: {
       if (disposed) return
       whales.delete(w.key)
       if (lastSync) {
+        returnDisplaced(lastSync.geom, lastSync.prefs)
         scheduleRefill()
         syncVisitorSchedule(lastSync)
       }
@@ -516,6 +558,7 @@ export function createWhaleLifecycle(options: {
     recordSpawn(slot)
     const entity: LiveVisitorWhale = {
       kind: 'visitor', key, summoned, phase: 'emerging', slot, scale, spacing, emergedAt: now(),
+      preferredSlot: slot,
       pinnedByUser: false, tapTick: 0, petCount: 0, patCount: 0,
       interactionTick: 0, lastInteraction: null, pettedOnExit: false,
     }
@@ -575,6 +618,7 @@ export function createWhaleLifecycle(options: {
     const { slot, scale, spacing } = projectRestored(rec, geom, occupied, prefs)
     whales.set(rec.key, {
       kind: 'visitor', key: rec.key, summoned: rec.summoned === true, phase: 'floating', slot, scale, spacing, emergedAt: 0,
+      preferredSlot: rec.slot,
       pinnedByUser: rec.pinnedByUser, tapTick: 0, petCount: rec.petCount, patCount: rec.patCount,
       interactionTick: 0, lastInteraction: null, pettedOnExit: false,
     })
@@ -722,7 +766,9 @@ export function createWhaleLifecycle(options: {
         w.phase = 'floating'
         w.hadActiveDialog = false
         w.lastActiveAt = now()
-        w.slot = toSlot(w.slot.x, w.slot.y, geom, prefs.dragOverridesZone && w.pinnedByUser)
+        if (displayAt(w, projectSlot(w, geom, liveOccupied(w.key), prefs.zone, prefs.dragOverridesZone))) {
+          returnDisplaced(geom, prefs)
+        }
       }
     }
 
@@ -762,6 +808,7 @@ export function createWhaleLifecycle(options: {
       }
       const entity: LiveRequestWhale = {
         kind: 'request', key: row.key, sourceId: row.sourceId, row, slot, scale, spacing,
+        preferredSlot: rec?.slot ?? slot,
         emergedAt: silent ? 0 : now(),
         phase: active ? 'active' : silent ? 'floating' : 'emerging',
         pinnedByUser: rec?.pinnedByUser ?? false,
@@ -794,8 +841,6 @@ export function createWhaleLifecycle(options: {
     commit()
   }
 
-  const isFixed = (w: LiveWhale, override: boolean) => w.phase === 'active' || isExiting(w.phase) || (override && w.pinnedByUser)
-
   return {
     get awaitingRestore() { return lastSync === null && pending.size > 0 },
     getSnapshot: () => snapshot,
@@ -825,6 +870,7 @@ export function createWhaleLifecycle(options: {
           } else {
             w.slot = allocateWhaleSlot({ key: w.key, zone: params.prefs.zone, geom: params.geom, occupied, pointer, spacing: w.spacing, random })
           }
+          w.preferredSlot = w.slot
           occupied.push(toAnchor(w))
         }
       }
@@ -839,37 +885,34 @@ export function createWhaleLifecycle(options: {
     setPointer(p) { pointer = p },
     relayout(geom, zone, dragOverridesZone = lastSync?.prefs.dragOverridesZone ?? false) {
       if (disposed || whales.size === 0) return
-      const occupied = [...whales.values()].filter(w => isFixed(w, dragOverridesZone)).map(toAnchor)
+      if (lastSync) lastSync = { ...lastSync, geom }
+      const occupied: WhaleAnchor[] = []
+      const movable: LiveWhale[] = []
       let changed = false
-      let slotUpdated = false
       for (const w of whales.values()) {
-        if (w.phase === 'active' || isExiting(w.phase)) continue
-        const prev = w.slot
-        const pinnedFree = dragOverridesZone && w.pinnedByUser
-        const next = pinnedFree
-          ? toSlot(w.slot.x, w.slot.y, geom, true)
-          : zone === 'dock' && !w.pinnedByUser
-            ? allocateWhaleSlot({ key: w.key, zone: 'dock', geom, occupied, pointer: null, spacing: w.spacing })
-            : clampWhalePosition(w.slot, geom, occupied, zone, w.spacing)
-        if (next.x !== prev.x || next.y !== prev.y || next.facing !== prev.facing) {
-          w.slot = next
-          changed = true
-          slotUpdated = true
-          if (Math.hypot(next.x - prev.x, next.y - prev.y) >= 24) spawnRipple('wake', prev.x, prev.y)
-        } else if (!pinnedFree && next.offsetX !== prev.offsetX) {
-          w.slot = next
-          slotUpdated = true
+        if (!isFixed(w, dragOverridesZone)) { movable.push(w); continue }
+        if (w.phase !== 'active' && !isExiting(w.phase)) {
+          const { x, y } = w.preferredSlot
+          if (displayAt(w, toSlot(x, y, geom, true))) changed = true
         }
-        if (!pinnedFree) occupied.push(toAnchor(w))
+        occupied.push(toAnchor(w))
       }
-      if (slotUpdated) persistNow()
+      // Keep an occupied home before trying to return a displaced whale to the same spot.
+      movable.sort((a, b) => Number(displaced(a)) - Number(displaced(b)))
+      for (const w of movable) {
+        const next = projectSlot(w, geom, occupied, zone, dragOverridesZone)
+        if (displayAt(w, next)) changed = true
+        occupied.push(toAnchor(w))
+      }
       if (changed) publish()
     },
     moveWhale(key, pt, geom, emitWake, dragOverridesZone = lastSync?.prefs.dragOverridesZone ?? false) {
       const w = whales.get(key)
       if (disposed || !w || isExiting(w.phase)) return
       w.slot = toSlot(pt.x, pt.y, geom, dragOverridesZone)
+      w.preferredSlot = w.slot
       w.pinnedByUser = true
+      if (lastSync) returnDisplaced(geom, lastSync.prefs)
       if (emitWake) spawnRipple('wake', w.slot.x, w.slot.y)
       commit()
     },

@@ -29,9 +29,10 @@ Client 注册 `shell.overlay`（`order: 95`）与 `plugins.bundle.config` 两个
   朝向判断 `facingForPosition` 同样以 `contentCenterX` 为中轴；
   同时在 `collectObservableLayoutBoxes` 中监听 `[data-slot="sidebar"]`、`[data-slot="main"]`、
   `[data-slot="rightbar"]` 与 `[data-chat-flow]`。
-  左侧栏展开/收起或窗口缩放时，
-  `clampWhalePosition` 按 `contentCenterX(geom) + offsetX` 与绝对 `y` 重投影并在触及安全边界、
-  正文或障碍物时顺势避让，使在场小鲸鱼随会话刚性平移而不被橡皮筋式挤压拉伸。
+  首次冒头、重新拖放或主动切换水域时确定首选落点 `preferredSlot`，持久化时沿用存储中的 `slot` 字段。
+  布局重排从首选落点投影，只更新画面上的 `slot`。
+  弹窗展开时锁定当前位置，手动覆盖时按视口坐标定位。
+  其他小鲸鱼优先保留已有的安全位置。临时让位后，布局恢复、弹窗收起或邻近小鲸鱼移开时会重新检查原位。
   右侧栏处于全屏覆盖态时（`isRightbarFullscreen` 检测 `[data-rightbar-fullscreen]` 或可见的已展开全屏面板），
   宿主仍会在底层保留压缩后的 `rightbarTrack`；水面在此期间冻结 `relayout`、延后冷启动复原与自动冒头，
   并通过帧级 `MutationObserver` 监听 `data-rightbar-fullscreen` 移除，待退出全屏（收起或切回分屏）后再按可见布局重算。
