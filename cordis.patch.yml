@@ -1,5 +1,4 @@
-# Activates the bundle. The Host half is inert; the Client half ships through
-# package.json `dsh.client` and carries Whale post.
+# Activate the shared settings and the client overlay.
 - insert:
     - id: dsh-whale-post
       name: '@miorin/dsh-whale-post'
