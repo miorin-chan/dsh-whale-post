@@ -660,7 +660,8 @@ function mountPond(
   browser: 'webkit' | 'chromium' = 'webkit',
   form = createTestConfigForm(PROFILE_DEFAULTS),
 ) {
-  test.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 })
+  // jsdom drives requestAnimationFrame through setInterval. Advance both on the same clock.
+  test.mock.timers.enable({ apis: ['Date', 'setTimeout', 'setInterval'], now: 1000 })
   const dom = installDomEnvironment({
     fromUrl: import.meta.url,
     html: '<div id="root"></div>',
@@ -1090,6 +1091,7 @@ test('hidden backlog, FIFO cap, dismissal, keyboard focus and stale clicks survi
     Object.defineProperty(window, 'innerWidth', { value: 640 })
     window.dispatchEvent(new window.Event('resize'))
   })
+  await tick(20) // Flush layout before advancing the feedback and dive timers.
   await tick(140)
   await tick(670)
   await tick(250)
@@ -3047,6 +3049,7 @@ test('PondOverlay automatically observes live conversation.chat.aside mount/unmo
     await Promise.resolve()
     await Promise.resolve()
   })
+  await tick(20)
 
   const movedLeft = Number.parseFloat(whaleEl.style.left)
   const movedTop = Number.parseFloat(whaleEl.style.top)
@@ -3855,6 +3858,38 @@ const SEEDED_LEFT_POND_STORAGE = () => ({
   }),
 })
 
+test('layout notifications in one frame measure only the final conversation geometry', async t => {
+  const pond = mountPond(t, [], SEEDED_LEFT_POND_STORAGE())
+  const doc = pond.container.ownerDocument
+  const host = setupFullscreenRightbarHost(doc)
+  let measurements = 0
+  Object.defineProperty(doc.defaultView!, 'innerWidth', { configurable: true, get: () => { measurements++; return 1440 } })
+  await pond.render(null)
+  await pond.tick(50)
+  const whale = pond.container.querySelector<HTMLElement>('.dwp-whale')!
+  measurements = 0
+  const before = pond.commits()
+  host.setMainWidth(792)
+  await host.fireResize()
+  await act(async () => { window.dispatchEvent(new window.Event('resize')) })
+  await act(async () => {
+    pond.select('sess-2')
+    host.frame.querySelector('[data-conversation-content]')!.setAttribute('data-conversation-session', 'sess-2')
+  })
+  host.setMainWidth(1440)
+  await host.fireResize()
+  await pond.tick(20)
+  assert.equal(measurements, 1)
+  assert.equal(pond.commits(), before, 'no intermediate geometry reaches React')
+  assert.equal(whale.style.left, '380px')
+  host.setMainWidth(792)
+  await host.fireResize()
+  await pond.tick(20)
+  assert.equal(measurements, 2)
+  assert.equal(whale.style.left, '334px')
+  host.host.remove()
+})
+
 test('PondOverlay freezes relayout while rightbar is fullscreen and unfreezes when exiting to close or split view', async t => {
   const m1 = mountPond(t, [], SEEDED_LEFT_POND_STORAGE())
   const h1 = setupFullscreenRightbarHost(m1.container.ownerDocument)
@@ -3874,8 +3909,10 @@ test('PondOverlay freezes relayout while rightbar is fullscreen and unfreezes wh
     await Promise.resolve()
   })
   await h1.fireResize()
+  await m1.tick(20)
   h1.setMainWidth(680)
   await h1.fireResize()
+  await m1.tick(20)
 
   assert.equal(whale.style.left, '380px', 'hidden track squeeze underneath fullscreen rightbar does not move whale')
   assert.equal(whale.style.top, '740px')
@@ -3891,6 +3928,7 @@ test('PondOverlay freezes relayout while rightbar is fullscreen and unfreezes wh
     await Promise.resolve()
   })
   await h1.fireResize()
+  await m1.tick(20)
   assert.equal(whale.style.left, '380px')
   assert.equal(whale.style.top, '740px')
   assert.equal(whale.getAttribute('data-facing'), 'right')
@@ -3904,6 +3942,7 @@ test('PondOverlay freezes relayout while rightbar is fullscreen and unfreezes wh
     await Promise.resolve()
   })
   await h1.fireResize()
+  await m1.tick(20)
   assert.equal(whale.style.left, '380px')
 
   await act(async () => {
@@ -3912,6 +3951,7 @@ test('PondOverlay freezes relayout while rightbar is fullscreen and unfreezes wh
     await Promise.resolve()
     await Promise.resolve()
   })
+  await m1.tick(20)
   assert.equal(whale.style.left, '334px', 'exiting fullscreen into split view relayouts whale into visible 512px column')
   assert.ok(Number.parseFloat(whale.style.top) < 700, 'exiting fullscreen into split view lifts whale above narrow composer')
 
@@ -3941,6 +3981,7 @@ test('PondOverlay defers cold-load persisted visitor restoration while fullscree
     await Promise.resolve()
   })
   await h2.fireResize()
+  await m2.tick(20)
 
   const restored = m2.container.querySelector<HTMLElement>('.dwp-whale')!
   assert.ok(restored, 'persisted visitor restores once fullscreen rightbar closes')

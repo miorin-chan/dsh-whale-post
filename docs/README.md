@@ -23,6 +23,10 @@ Client 注册 `shell.overlay`（`order: 95`）与 `plugins.bundle.config` 两个
   回到会话页时沿用当前进度。开启「仅提醒后台会话」时，同一批更新从 `ctx.sessions.list` 和中控台读取最新快照，
   以 `(retainedBy.mainView ?? 0) > 0` 识别主视图会话，避免切换会话时误响。
   当条目未提供 `sessionId` 时默认放行，确保第三方或旧版采集源不会漏报。
+- **布局测量时机**：窗口、布局观察器和会话切换通知共用下一帧，按最终布局重绑观察器并测量一次。
+  几何与全屏覆盖状态都没变时，跳过这次布局引起的同步。
+  输入框圆角召唤和拖动起止需要即时坐标，会提前完成待处理的测量。
+  中控台请求与会话过滤仍在微任务中一起采样。
 - **会话中心绝对像素参考系与侧栏感知**：
   `WhaleSlot` 以会话内容列中心 `contentCenterX(geom) = Math.round((contentLeft + contentRight) / 2)` 为水平原点，
   向左右两侧记录有符号绝对像素偏移 `offsetX` 与绝对纵坐标 `y`（不再按 `[safeLeft, safeRight]` 等比例缩放），

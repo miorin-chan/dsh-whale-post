@@ -1024,37 +1024,29 @@ export function PondOverlay({ ctx, bridge, phrasesBridge, prefsStore, pondStorag
     let queued = false
     let layout: PondGeometry | undefined
     let layoutObscured = false
-    let layoutDirty = true
+    let rebindNeeded = true
     let currentSessionId: string | undefined
     let mainSessionId: string | undefined
-    let rebindRaf: number | undefined
+    let layoutFrame: number | undefined
     const readMainSession = () => selectMainSessionId(ctx.sessions.list.getSnapshot())
     const readFilterSession = () => prefsStore.getSnapshot().onlyOtherSessions ? readMainSession() : undefined
 
-    const applyLayout = (): PondGeometry => {
-      if (!observedAside?.isConnected || !observedContent?.isConnected || !observedComposer?.isConnected || !observedFrame?.isConnected) {
+    const applyLayout = (obscured: boolean): PondGeometry => {
+      if (layoutFrame !== undefined) { caf(layoutFrame); layoutFrame = undefined }
+      if (rebindNeeded || [observedAside, observedContent, observedComposer, observedFrame].some(el => el && !el.isConnected)) {
+        rebindNeeded = false
         rebindObservers()
       }
-      const obscured = isRightbarFullscreen(document)
-      if (layout && obscured) {
-        layoutDirty = false
-        return layout
-      }
-      const next = measurePondGeometry(document, prefsStore.getSnapshot().sizePercent)
-      const changed = !sameGeometry(layout, next) || (layoutObscured && !obscured)
-      layout = next
+      const uncovering = layoutObscured && !obscured
       layoutObscured = obscured
-      layoutDirty = false
-      if (changed) {
-        if (visible) setGeom(next)
-        const snap = prefsStore.getSnapshot()
-        lifecycle.relayout(next, snap.zone, snap.dragOverridesZone)
-      }
+      if (layout && obscured) return layout
+      const snap = prefsStore.getSnapshot()
+      const next = measurePondGeometry(document, snap.sizePercent)
+      if (!uncovering && layout && layout.sizePercent === next.sizePercent && sameGeometry(layout, next)) return layout
+      layout = next
+      if (visible) setGeom(next)
+      lifecycle.relayout(next, snap.zone, snap.dragOverridesZone)
       return next
-    }
-    refreshGeomRef.current = () => {
-      if (!active) return layout ?? measurePondGeometry()
-      return applyLayout()
     }
 
     const ResizeObs = document.defaultView?.ResizeObserver ?? (typeof ResizeObserver !== 'undefined' ? ResizeObserver : undefined)
@@ -1069,16 +1061,16 @@ export function PondOverlay({ ctx, bridge, phrasesBridge, prefsStore, pondStorag
       queued = false
       if (!active || bridge.connection.getSnapshot().hub !== hub) return
       const prefs = prefsStore.getSnapshot()
-      if (layoutDirty || layout?.sizePercent !== prefs.sizePercent) applyLayout()
+      const obscured = isRightbarFullscreen(document)
+      const geom = !layout || forceReady || layout.sizePercent !== prefs.sizePercent ? applyLayout(obscured) : layout
       // A session switch and its pending requests can arrive in either order in one turn.
       currentSessionId = readFilterSession()
       mainSessionId = readMainSession()
-      const obscured = isRightbarFullscreen(document)
       const surfaceReady = (forceReady || visible) && !obscured && !(typeof document !== 'undefined' && document.hidden)
       lifecycle.sync({
         feed: hub?.feed.getSnapshot() ?? null,
         prefs,
-        geom: layout!,
+        geom,
         currentSessionId,
         surfaceReady,
         conversationActive: inConversation && !obscured,
@@ -1088,18 +1080,34 @@ export function PondOverlay({ ctx, bridge, phrasesBridge, prefsStore, pondStorag
     const schedule = () => {
       if (!active || queued) return
       queued = true
-      queueMicrotask(() => sync())
+      queueMicrotask(() => { if (queued) sync() })
     }
     requestSync.current = schedule
-    const updateGeom = () => { layoutDirty = true; schedule() }
+
+    // Keep feed sampling on the microtask queue. Layout notifications share one frame,
+    // and a drag boundary can consume the pending measurement synchronously.
+    const refreshLayout = (): PondGeometry => {
+      if (!active) return layout ?? measurePondGeometry()
+      const prev = layout
+      const wasObscured = layoutObscured
+      const next = applyLayout(isRightbarFullscreen(document))
+      if (prev !== next || wasObscured !== layoutObscured) schedule()
+      return next
+    }
+    refreshGeomRef.current = refreshLayout
+    const updateGeom = () => {
+      if (!active || layoutFrame !== undefined) return
+      layoutFrame = raf(() => {
+        layoutFrame = undefined
+        if (active) refreshLayout()
+      })
+    }
+    const layoutStructureChanged = () => { rebindNeeded = true; updateGeom() }
     const onAsideAnimationEnd = (e: Event) => {
       if (e.target instanceof Element && e.target.parentElement === observedAside) updateGeom()
     }
     const ro = ResizeObs ? new ResizeObs(updateGeom) : undefined
-    const mo = MutationObs ? new MutationObs(() => {
-      rebindObservers()
-      updateGeom()
-    }) : undefined
+    const mo = MutationObs ? new MutationObs(layoutStructureChanged) : undefined
     const rebindObservers = () => {
       if (ro) {
         const next = new Set(collectObservableLayoutBoxes(document))
@@ -1135,16 +1143,7 @@ export function PondOverlay({ ctx, bridge, phrasesBridge, prefsStore, pondStorag
       const sessionChanged = nextMain !== mainSessionId
       mainSessionId = nextMain
       if (hub && !queued && nextFilter !== currentSessionId) schedule()
-      if (sessionChanged && visible) {
-        // Switching between blank/hero and active conversations mounts a new composer/aside box.
-        if (rebindRaf !== undefined) caf(rebindRaf)
-        rebindRaf = raf(() => {
-          rebindRaf = undefined
-          if (!active) return
-          rebindObservers()
-          applyLayout()
-        })
-      }
+      if (sessionChanged && visible) layoutStructureChanged()
     })
     // While visible the React preference subscription already requests a sync.
     const stopPrefs = visible ? undefined : prefsStore.subscribe(schedule)
@@ -1154,7 +1153,6 @@ export function PondOverlay({ ctx, bridge, phrasesBridge, prefsStore, pondStorag
       const phrasesSnap = phrasesService?.state.getSnapshot()
       if (!active || !inConversation || isRightbarFullscreen(document) || (typeof document !== 'undefined' && document.hidden)
         || !phrasesSnap?.handoffEnabled || phrasesSnap.phrases.length === 0) return false
-      layoutDirty = true
       sync(true)
       return true
     }
@@ -1171,22 +1169,21 @@ export function PondOverlay({ ctx, bridge, phrasesBridge, prefsStore, pondStorag
       return hint !== undefined && lifecycle.dismissVisitorNear(hint)
     })
     const onPointer = (e: PointerEvent) => lifecycle.setPointer({ x: e.clientX, y: e.clientY })
-    window.addEventListener('resize', updateGeom)
+    window.addEventListener('resize', layoutStructureChanged)
     window.addEventListener('pointermove', onPointer, { passive: true })
     document.addEventListener('visibilitychange', schedule)
-    rebindObservers()
     schedule()
     return () => {
       active = false
       requestSync.current = null
-      if (rebindRaf !== undefined) caf(rebindRaf)
+      if (layoutFrame !== undefined) caf(layoutFrame)
       stopFeed?.()
       stopSessions?.()
       stopPrefs?.()
       stopSummon()
       stopPhrasesSummon?.()
       stopPhrasesDismiss?.()
-      window.removeEventListener('resize', updateGeom)
+      window.removeEventListener('resize', layoutStructureChanged)
       window.removeEventListener('pointermove', onPointer)
       document.removeEventListener('visibilitychange', schedule)
       observedAside?.removeEventListener('animationend', onAsideAnimationEnd)
