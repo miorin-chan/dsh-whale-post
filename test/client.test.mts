@@ -969,6 +969,62 @@ test('PondOverlay and WhaleSettings render in React, suppress auto-expand, forwa
   assert.equal(feedListeners.size, 0)
 })
 
+test('unchanged sync skips publication and storage but a replacement item stays actionable', t => {
+  let saves = 0
+  let notifications = 0
+  const store = plugin.createPondStateStore(makeMemoryStorage())
+  const life = plugin.createWhaleLifecycle({
+    persistence: { ...store, save(state) { saves++; return store.save(state) } },
+  })
+  t.after(() => life.dispose())
+  const row = makeRow('steady', { active: true })
+  const input = { feed: makeFeed([row]), prefs: plugin.DEFAULT_PREFERENCES, geom: WIDE_GEOM, currentSessionId: undefined }
+  life.sync(input)
+  assert.equal(saves, 1)
+  saves = 0
+  life.subscribe(() => { notifications++ })
+  const original = life.getSnapshot()
+  for (let i = 0; i < 100; i++) life.sync(input)
+  life.sync({ ...input, feed: makeFeed([{ ...row }, makeRow('ignored', { urgency: 'info' })]) })
+  assert.deepEqual({ notifications, saves }, { notifications: 0, saves: 0 })
+  assert.equal(life.getSnapshot(), original)
+
+  const replacement = makeRow('steady', { active: true })
+  life.sync({ ...input, feed: makeFeed([replacement]) })
+  assert.deepEqual({ notifications, saves }, { notifications: 1, saves: 0 })
+  assert.equal(life.markActivated(row.key)?.item, replacement.item)
+  assert.equal(saves, 1)
+})
+
+test('silent request expiry saves without publishing and a failed save retries on the next sync', t => {
+  let now = 0
+  const storage = makeMemoryStorage()
+  const store = plugin.createPondStateStore(storage)
+  const row = makeRow('absent')
+  const input = { feed: makeFeed([]), prefs: plugin.DEFAULT_PREFERENCES, geom: WIDE_GEOM, currentSessionId: undefined }
+  const first = plugin.createWhaleLifecycle({ persistence: store })
+  first.sync({ ...input, feed: makeFeed([row]) })
+  first.dispose()
+  let attempts = 0
+  const life = plugin.createWhaleLifecycle({
+    now: () => now, requestGraceMs: 100,
+    persistence: { ...store, save(state) { attempts++; return attempts > 1 && store.save(state) } },
+  })
+  t.after(() => life.dispose())
+  const original = life.getSnapshot()
+  life.sync(input)
+  assert.equal(attempts, 0)
+  now = 100
+  life.sync(input)
+  assert.equal(attempts, 1)
+  assert.equal(store.load()?.whales.length, 1)
+  life.sync(input)
+  life.sync(input)
+  assert.equal(attempts, 2)
+  assert.equal(store.load()?.whales.length, 0)
+  assert.equal(life.getSnapshot(), original)
+})
+
 test('off-conversation feed batches, sound, timers and resize stay live without React commits', async test => {
   const { render, connect, disconnect, publish, commits, notes, tick, container, suppressed, activations, feedListeners } = mountPond(test)
   await render('plugins')

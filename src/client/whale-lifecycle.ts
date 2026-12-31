@@ -283,6 +283,8 @@ export function createWhaleLifecycle(options: {
   let queuedCount = 0
   let dismissedCount = 0
   let snapshot: PondSnapshot = { whales: [], ripples: [], queuedCount: 0, dismissedCount: 0 }
+  // Batch changes until reconciliation finishes. A rejected save stays pending for the next sync.
+  let savePending = false
 
   const loadedState = persistence?.load() ?? null
   if (loadedState) {
@@ -305,7 +307,10 @@ export function createWhaleLifecycle(options: {
         pinnedByUser: w.pinnedByUser, ...(w.summoned ? { summoned: true } : {}), petCount: w.petCount, patCount: w.patCount,
       })
 
-  const dropPending = (key: string) => { pending.delete(key); silentKeys.delete(key) }
+  const dropPending = (key: string) => {
+    if (pending.delete(key)) savePending = true
+    silentKeys.delete(key)
+  }
 
   const stashRequest = (w: LiveRequestWhale) => {
     silentKeys.delete(w.key)
@@ -322,7 +327,7 @@ export function createWhaleLifecycle(options: {
     const out = new Map<string, PersistedWhale>()
     for (const w of whales.values()) if (!isExiting(w.phase)) out.set(w.key, toPersisted(w))
     for (const [k, rec] of pending) if (!out.has(k) && out.size < MAX_PERSISTED_WHALES) out.set(k, rec)
-    persistence.save({
+    savePending = !persistence.save({
       version: POND_STATE_VERSION,
       recentSpawns: recentSpawns.map(({ x, y }) => ({ x, y })),
       dismissed: [...new Set([...dismissed, ...pendingDismissed])].slice(0, MAX_PERSISTED_DISMISSED),
@@ -515,7 +520,7 @@ export function createWhaleLifecycle(options: {
       w.timer = undefined
       startDive(w, phase !== 'feedback-external', playSound)
     }, holdMs)
-    persistNow()
+    savePending = true
   }
 
   const evictOne = (
@@ -703,6 +708,13 @@ export function createWhaleLifecycle(options: {
     return changed
   }
 
+  const presentationChanged = (prev: WhaleEntity): boolean => {
+    const w = whales.get(prev.key)
+    return !w || w.phase !== prev.phase || w.slot !== prev.slot || w.pinnedByUser !== prev.pinnedByUser
+      || w.scale !== prev.scale || w.spacing !== prev.spacing
+      || (w.kind === 'request' && (prev.kind !== 'request' || w.row !== prev.row))
+  }
+
   const reconcile = (params: SyncInput, isInitialBatch: boolean) => {
     if (disposed) return
     const { feed, prefs, geom, currentSessionId } = params
@@ -722,6 +734,7 @@ export function createWhaleLifecycle(options: {
         const r = byKey.get(key)
         if (!r) continue
         pendingDismissed.delete(key)
+        savePending = true
         if (isEligible(r, prefs.onlyOtherSessions, currentSessionId) && !r.item.receipt) dismissed.add(key)
       }
       for (const [key, rec] of [...pending]) {
@@ -729,11 +742,15 @@ export function createWhaleLifecycle(options: {
         const r = byKey.get(key)
         if (r?.item.receipt || (silentKeys.has(key) && !r && now() - firstFeedAt >= requestGraceMs)) dropPending(key)
       }
-      if (now() - firstFeedAt >= requestGraceMs) pendingDismissed.clear()
+      if (pendingDismissed.size && now() - firstFeedAt >= requestGraceMs) {
+        pendingDismissed.clear()
+        savePending = true
+      }
       for (const key of [...dismissed]) {
         const r = byKey.get(key)
         if (!r || !isEligible(r, prefs.onlyOtherSessions, currentSessionId) || r.item.receipt) {
           dismissed.delete(key)
+          savePending = true
           if (!r || r.item.receipt) dropPending(key)
         }
       }
@@ -749,7 +766,10 @@ export function createWhaleLifecycle(options: {
           w.hadActiveDialog || w.phase === 'active' || recentlyActive)
         continue
       }
-      w.row = latest
+      // A rebuilt feed can wrap an unchanged item. Clicks must still see same-key replacements.
+      if (w.row.item !== latest.item || w.row.sourceId !== latest.sourceId || w.row.sourceOrder !== latest.sourceOrder) {
+        w.row = latest
+      }
       if (latest.item.receipt === 'success') { dropPending(w.key); beginExit(w, 'feedback-ok', true); continue }
       if (latest.item.receipt === 'error') { dropPending(w.key); beginExit(w, 'feedback-reject', true); continue }
       if (!isEligible(latest, prefs.onlyOtherSessions, currentSessionId) || latest.item.interactive !== true) {
@@ -830,8 +850,15 @@ export function createWhaleLifecycle(options: {
     }
     if (spawned && !isInitialBatch) onSound?.('emerge')
 
-    syncVisitorSchedule(params)
-    commit()
+    const visitorsChanged = syncVisitorSchedule(params)
+    syncCounts(params)
+    const populationChanged = visitorsChanged || whales.size !== snapshot.whales.length
+    if (persistence && (savePending || populationChanged)) persistNow()
+
+    // A feed can change presentation without changing any saved field, or expire a
+    // pending restore without changing the visible pond. Keep those effects independent.
+    if (populationChanged || queuedCount !== snapshot.queuedCount || dismissedCount !== snapshot.dismissedCount
+      || snapshot.whales.some(presentationChanged)) publish()
   }
 
   const exitVisitor = (w: LiveVisitorWhale) => {
@@ -871,6 +898,7 @@ export function createWhaleLifecycle(options: {
             w.slot = allocateWhaleSlot({ key: w.key, zone: params.prefs.zone, geom: params.geom, occupied, pointer, spacing: w.spacing, random })
           }
           w.preferredSlot = w.slot
+          savePending = true
           occupied.push(toAnchor(w))
         }
       }
@@ -878,6 +906,7 @@ export function createWhaleLifecycle(options: {
         for (const w of whales.values()) {
           w.scale = params.prefs.sizeJitter ? rollScale() : 1
           w.spacing = params.prefs.sizeJitter ? rollSpacing() : 1
+          savePending = true
         }
       }
       reconcile(params, isInitial)
@@ -1023,6 +1052,7 @@ export function createWhaleLifecycle(options: {
       if (disposed || (dismissed.size === 0 && pendingDismissed.size === 0)) return
       dismissed.clear()
       pendingDismissed.clear()
+      savePending = true
       if (lastSync) reconcile(lastSync, false)
       else commit()
     },

@@ -18,6 +18,9 @@ Client 注册 `shell.overlay`（`order: 95`）与 `plugins.bundle.config` 两个
   仅将 `urgency === 'attention' && interactive === true && !receipt && !navigation` 的条目映射到水面；
   点击通过 `hub.activate(..., { surface: 'overlay', focusFallback })` 转发，
   复用原采集源的 `renderOverlay` 与 `keepMounted`。
+  同步时分别判断画面和本地记录是否变化。可见内容不变时复用原快照，持久化数据不变时跳过序列化。
+  同键请求换了 `item` 对象时更新画面，以便点击使用最新对象。
+  过期记录可以静默清理，保存失败则在下次同步时重试。
 - **会话与面板感知**：利用 `shell.overlay` 标准 `usePanelInfo` 在非会话面板自动隐藏。
   隐藏时水面退出 React 画面订阅，后台继续处理提示音、暂潜、排队和回执。
   回到会话页时沿用当前进度。开启「仅提醒后台会话」时，同一批更新从 `ctx.sessions.list` 和中控台读取最新快照，
