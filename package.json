@@ -63,7 +63,7 @@
     "build": "pnpm run build:tools && node scripts/build.mjs",
     "build:tools": "tsc -p tsconfig.tools.json",
     "prepare": "pnpm run build 1>&2",
-    "typecheck": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.src.json && tsc -p tsconfig.test.json",
     "test": "pnpm run build && pnpm run test:unit",
     "test:unit": "node --test",
     "check": "pnpm run build:tools && pnpm run test:unit && pnpm run typecheck && node scripts/build.mjs --check && node scripts/sync-types.mjs --check"
@@ -85,6 +85,7 @@
     "@miorin/dsh-activity-bus": "0.1.1",
     "@miorin/dsh-client-preferences": "link:../../packages/dsh-client-preferences",
     "@miorin/dsh-plugin-knobs-ui": "0.1.5",
+    "@miorin/dsh-plugin-shots": "0.1.6",
     "@miorin/dsh-plugin-test-kit": "0.1.1",
     "@types/node": "22.20.5",
     "@types/react": "19.3.3",
